@@ -186,7 +186,7 @@ These values are asserted by `tests/engine.test.js`.
 |---|---|
 | `Space` | Start or stop the breach simulation |
 | `S` | Sever or restore the selected edge or node |
-| `R` | Reset (restore all severed paths) |
+| `R` | Reset: stop the simulation, restore all severed paths, clear selection and search, reset the view |
 | `Esc` | Clear the node search (when a query is active) |
 
 Shortcuts are ignored while typing in the JSON editor, search box or a select. The mouse wheel zooms the graph, dragging pans it, and the toolbar has zoom in, zoom out and **Reset View**.
