@@ -720,11 +720,22 @@
   /* ---------- UI ---------- */
   var $ = function (id) { return document.getElementById(id); };
   var NS = 'http://www.w3.org/2000/svg';
-  var state = { graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds' };
+  var VW = 900, VH = 560;
+  var state = { graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
+    speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {} };
+  var sim = null;
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
     for (var k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  }
+
+  function html(tag, cls, text, parent) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
     if (parent) parent.appendChild(e);
     return e;
   }
@@ -735,7 +746,9 @@
     var v = validate(d);
     if (v) { $('error').textContent = 'Schema error: ' + v; return false; }
     $('error').textContent = '';
+    stopSim(true);
     state.graph = buildGraph(d); state.severed = {}; state.sel = null;
+    state.initialScore = analyze(state.graph, {}).score;
     refresh();
     return true;
   }
@@ -747,6 +760,53 @@
   }
 
   function sevCol(score) { return score >= 70 ? '#ff2d55' : score >= 35 ? '#a855f7' : '#2bff9e'; }
+
+  function pathKey(ids) { return ids.join('>'); }
+  function selPathEdges() {
+    var s = state.sel, g = state.graph;
+    if (!s || s.type !== 'path') return null;
+    return s.ids.map(function (id) { return g.edges.filter(function (e) { return e.id === id; })[0]; }).filter(Boolean);
+  }
+
+  function renderDelta(a) {
+    var d = a.score - state.initialScore, b = $('delta');
+    b.textContent = state.initialScore + ' -> ' + a.score + ' (' + (d > 0 ? '+' : '') + d + ' pts)';
+    b.className = 'delta ' + (d < 0 ? 'down' : d > 0 ? 'up' : 'flat');
+  }
+
+  function renderChoke(a) {
+    var box = $('chokelist'); box.innerHTML = '';
+    if (!a.choke.nodes.length) { box.textContent = 'None.'; return; }
+    a.choke.nodes.slice(0, 5).forEach(function (n) {
+      var row = html('div', n.critical ? 'choke-item' : '', n.label + ': on ' + n.count + ' of ' + a.choke.totalPaths + ' paths', box);
+      if (n.critical) html('span', 'badge-critical', 'CRITICAL CHOKE POINT', row);
+    });
+  }
+
+  function renderCompliance(a) {
+    var box = $('compliance'); box.innerHTML = '';
+    var rows = mapCompliance(state.graph, a, state.severed);
+    if (!rows.length) { box.textContent = 'No mapped controls.'; return; }
+    var gaps = rows.filter(function (r) { return r.status === 'GAP'; }).length;
+    html('div', 'csum', gaps + ' GAP / ' + (rows.length - gaps) + ' REMEDIATED', box);
+    rows.forEach(function (r) {
+      var row = html('div', 'crow', null, box);
+      html('span', 'status ' + (r.status === 'GAP' ? 'gap' : 'ok'), r.status, row);
+      html('span', 'fw', r.framework + ' ' + r.control, row);
+      html('span', '', r.title, row);
+    });
+  }
+
+  function renderPaths() {
+    var a = state.analysis, g = state.graph, ol = $('paths'); ol.innerHTML = '';
+    if (!a.paths.length) { html('li', 'none', 'No route from the Internet to a crown jewel.', ol); return; }
+    a.paths.slice(0, 20).forEach(function (p) {
+      var ids = p.map(function (e) { return e.id; });
+      var li = html('li', state.sel && state.sel.type === 'path' && pathKey(state.sel.ids) === pathKey(ids) ? 'active' : '',
+        ['Internet'].concat(p.map(function (e) { return g.byId[e.to].label; })).join(' > '), ol);
+      li.addEventListener('click', function () { selectPath(ids); });
+    });
+  }
 
   function refresh() {
     var g = state.graph;
@@ -761,73 +821,156 @@
     $('verdict').textContent = open ? (a.score >= 70 ? 'CRITICAL: crown jewels exposed' : 'ELEVATED: attack path open') : anyVuln ? 'CONTAINED: all paths severed' : 'HARDENED: no attack path';
     $('verdict').style.color = sevCol(a.score);
     $('pathcount').textContent = open + ' open path' + (open === 1 ? '' : 's');
-    var ol = $('paths'); ol.innerHTML = '';
-    if (!open) { var li0 = document.createElement('li'); li0.className = 'none'; li0.textContent = 'No route from the Internet to a crown jewel.'; ol.appendChild(li0); }
-    a.paths.slice(0, 20).forEach(function (p) {
-      var li = document.createElement('li');
-      li.textContent = ['Internet'].concat(p.map(function (e) { return g.byId[e.to].label; })).join(' > ');
-      ol.appendChild(li);
-    });
+    renderDelta(a);
+    renderChoke(a);
+    renderPaths();
+    renderCompliance(a);
     draw();
     showSelection();
   }
 
+  /* ---------- graph rendering ---------- */
+  function matches(n) {
+    var q = state.query;
+    return !!q && (n.label + ' ' + n.id + ' ' + (TYPE_LABEL[n.type] || n.type)).toLowerCase().indexOf(q) >= 0;
+  }
+
+  function applyView(noAnim) {
+    var vp = $('viewport');
+    if (!vp) return;
+    if (vp.classList) { if (noAnim) vp.classList.add('nodrag-anim'); else vp.classList.remove('nodrag-anim'); }
+    vp.setAttribute('transform', 'translate(' + state.view.x + ',' + state.view.y + ') scale(' + state.view.k + ')');
+  }
+
+  function bez(g, f) {
+    var u = 1 - f, mx = (g.p1.x + g.p2.x) / 2;
+    return { x: u * u * u * g.p1.x + 3 * u * u * f * mx + 3 * u * f * f * mx + f * f * f * g.p2.x,
+             y: u * u * u * g.p1.y + 3 * u * u * f * g.p1.y + 3 * u * f * f * g.p2.y + f * f * f * g.p2.y };
+  }
+
   function draw() {
     var svg = $('graph'), g = state.graph, a = state.analysis;
-    var W = 900, H = 560;
-    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    svg.setAttribute('viewBox', '0 0 ' + VW + ' ' + VH);
     svg.innerHTML = '';
-    var pos = layout(g, W, H);
+    var vp = el('g', { id: 'viewport' }, svg);
+    var pos = layout(g, VW, VH);
+    var sp = selPathEdges(), spEdge = {}, spNode = {};
+    if (sp) sp.forEach(function (e) { spEdge[e.id] = true; spNode[e.from] = true; spNode[e.to] = true; });
+    var crit = {}; a.choke.nodes.forEach(function (n) { if (n.critical) crit[n.id] = true; });
+    state.geom = {};
     g.edges.forEach(function (e) {
       var p1 = pos[e.from], p2 = pos[e.to];
       var mx = (p1.x + p2.x) / 2;
+      state.geom[e.id] = { p1: p1, p2: p2 };
       var d = 'M' + p1.x + ',' + p1.y + ' C' + mx + ',' + p1.y + ' ' + mx + ',' + p2.y + ' ' + p2.x + ',' + p2.y;
       var sev = state.severed[e.id], hot = a.hot[e.id];
-      var cls = 'edge ' + (sev ? 'severed' : hot ? 'haunted' : 'dim') + (state.sel && state.sel.type === 'edge' && state.sel.id === e.id ? ' sel' : '');
-      var path = el('path', { d: d, 'class': cls }, svg);
-      var hit = el('path', { d: d, 'class': 'hit' }, svg);
+      var cls = 'edge ' + (sev ? 'severed' : hot ? 'haunted' : 'dim') + (state.sel && state.sel.type === 'edge' && state.sel.id === e.id ? ' sel' : '') +
+        (sp ? (spEdge[e.id] ? ' pathsel' : ' fade') : '');
+      var path = el('path', { d: d, 'class': cls }, vp);
+      var hit = el('path', { d: d, 'class': 'hit' }, vp);
       hit.addEventListener('click', function () { select('edge', e.id); });
       path.addEventListener('click', function () { select('edge', e.id); });
-      var t = el('text', { x: mx, y: (p1.y + p2.y) / 2 - 6, 'class': 'elabel' }, svg);
+      var t = el('text', { x: mx, y: (p1.y + p2.y) / 2 - 6, 'class': 'elabel' + (sp && !spEdge[e.id] ? ' fade' : '') }, vp);
       t.textContent = e.label;
     });
+    var firstMatch = null;
     g.nodes.forEach(function (n) {
       var p = pos[n.id];
       var incident = g.edges.filter(function (e) { return (e.from === n.id || e.to === n.id) && a.vuln[e.id]; });
       var isVuln = incident.length > 0 && n.id !== 'internet';
       var allSev = isVuln && incident.every(function (e) { return state.severed[e.id]; });
+      var m = matches(n);
+      if (m && !firstMatch) firstMatch = n;
+      var fade = (sp && !spNode[n.id]) || (state.query && !m);
       var cls = 'node' + (isVuln && !allSev ? ' vuln' : '') + (allSev ? ' safe' : '') + (n.crownJewel ? ' crown' : '') +
-        (state.sel && state.sel.type === 'node' && state.sel.id === n.id ? ' sel' : '');
-      var grp = el('g', { 'class': cls, transform: 'translate(' + p.x + ',' + p.y + ')' }, svg);
+        (state.sel && state.sel.type === 'node' && state.sel.id === n.id ? ' sel' : '') + (state.compromised[n.id] ? ' compromised' : '') +
+        (m ? ' match' : '') + (fade ? ' fade' : '');
+      var grp = el('g', { 'class': cls, transform: 'translate(' + p.x + ',' + p.y + ')' }, vp);
       el('rect', { x: -62, y: -22, width: 124, height: 44, rx: 8 }, grp);
       var t1 = el('text', { y: -3 }, grp); t1.textContent = (n.crownJewel ? '\u2605 ' : '') + n.label;
       var t2 = el('text', { y: 12, 'class': 't' }, grp); t2.textContent = TYPE_LABEL[n.type] || n.type;
+      if (crit[n.id]) {
+        var bg = el('g', { 'class': 'chokebadge', transform: 'translate(0,-30)' }, grp);
+        el('rect', { x: -56, y: -7, width: 112, height: 13, rx: 3 }, bg);
+        var bt = el('text', { y: 3 }, bg); bt.textContent = 'CRITICAL CHOKE POINT';
+      }
       grp.addEventListener('click', function () { select('node', n.id); });
     });
+    state.firstMatch = firstMatch ? pos[firstMatch.id] : null;
+    if (sim) { sim.dot = el('circle', { r: 9, 'class': 'attacker', cx: sim.x || -50, cy: sim.y || -50 }, vp); }
+    applyView(true);
   }
 
-  function select(type, id) { state.sel = { type: type, id: id }; draw(); showSelection(); }
+  /* ---------- selection ---------- */
+  function select(type, id) { state.sel = { type: type, id: id }; renderPaths(); draw(); showSelection(); }
+
+  function selectPath(ids) {
+    if (state.sel && state.sel.type === 'path' && pathKey(state.sel.ids) === pathKey(ids)) state.sel = null;
+    else state.sel = { type: 'path', ids: ids };
+    renderPaths(); draw(); showSelection();
+  }
 
   function selectedEdges() {
     var s = state.sel, g = state.graph, a = state.analysis;
     if (!s) return [];
+    if (s.type === 'path') return selPathEdges();
     if (s.type === 'edge') return g.edges.filter(function (e) { return e.id === s.id; });
     return g.edges.filter(function (e) { return (e.from === s.id || e.to === s.id) && a.vuln[e.id]; });
   }
 
+  function currentFix() {
+    var s = state.sel, g = state.graph, a = state.analysis;
+    if (!s) return null;
+    if (s.type === 'edge') return remediation(g.edges.filter(function (x) { return x.id === s.id; })[0], g, a);
+    if (s.type === 'node') {
+      if (!selectedEdges().length) return null;
+      return remediation(g.byId[s.id], g, a);
+    }
+    var edges = selPathEdges(), parts = edges.map(function (e) { return { e: e, r: remediation(e, g, a) }; });
+    function join(key) { return parts.map(function (p) { return '# ' + p.e.from + ' -> ' + p.e.to + ' (' + p.e.kind + ')\n' + p.r[key]; }).join('\n'); }
+    return { json: JSON.stringify({ Description: 'Fixes for attack path', Fixes: parts.map(function (p) { return { Edge: p.e.from + ' -> ' + p.e.to, Fix: JSON.parse(p.r.json) }; }) }, null, 2), terraform: join('terraform'), cli: join('cli') };
+  }
+
+  var TAB_LABEL = { json: 'Copy fix JSON', terraform: 'Copy Terraform', cli: 'Copy CLI commands' };
+
+  function renderFix() {
+    var fix = currentFix();
+    $('fix').textContent = fix ? fix[state.tab] : (state.sel ? 'No exploitable edges touch this selection.' : 'Select a node, edge or attack path.');
+    $('copy').textContent = TAB_LABEL[state.tab];
+  }
+
+  function setTab(tab) {
+    state.tab = tab;
+    ['json', 'terraform', 'cli'].forEach(function (t) {
+      var b = $('tab-' + t);
+      if (!b) return;
+      b.className = 'tab' + (t === tab ? ' active' : '');
+      b.setAttribute('aria-selected', t === tab ? 'true' : 'false');
+    });
+    renderFix();
+  }
+
   function showSelection() {
-    var s = state.sel, g = state.graph, a = state.analysis, btn = $('sever');
-    if (!s) { $('detail').textContent = 'Nothing selected.'; $('fix').textContent = 'Select a node or edge.'; btn.disabled = true; btn.textContent = 'Sever Attack Path'; return; }
+    var s = state.sel, g = state.graph, a = state.analysis, btn = $('sever'), pd = $('pathdetail');
+    var sp = selPathEdges();
+    if (sp && sp.length) {
+      var d = describePath(sp, g);
+      pd.className = 'detail';
+      pd.textContent = 'Hops: ' + d.hopCount + '\nExploitability: ' + d.exploitability + '\nBlast radius: ' + d.blastRadius.crownJewel + ' (' + d.blastRadius.dataClass + '), ' + d.blastRadius.nodesCompromised + ' node(s) compromised';
+    } else { pd.className = 'detail muted'; pd.textContent = 'Click an attack path to highlight it.'; }
+    if (!s) { $('detail').textContent = 'Nothing selected.'; renderFix(); btn.disabled = true; btn.textContent = 'Sever Attack Path'; return; }
     var edges = selectedEdges().filter(function (e) { return a.vuln[e.id]; });
-    if (s.type === 'edge') {
+    if (s.type === 'path') {
+      $('detail').textContent = ['Internet'].concat(sp.map(function (e) { return g.byId[e.to].label; })).join(' > ') + '\nTechniques: ' + sp.map(function (e) { return e.kind; }).join(', ') +
+        '\nStatus: ' + (sp.every(function (e) { return state.severed[e.id]; }) ? 'SEVERED' : 'exploitable');
+    } else if (s.type === 'edge') {
       var e = g.edges.filter(function (x) { return x.id === s.id; })[0];
       $('detail').textContent = g.byId[e.from].label + ' -> ' + g.byId[e.to].label + '\nTechnique: ' + e.kind + ' (' + e.label + ')\nRisk weight: ' + e.weight + '\n' + (a.vuln[e.id] ? (state.severed[e.id] ? 'Status: SEVERED' : 'Status: exploitable') : 'Status: not on an attack path');
-      $('fix').textContent = JSON.stringify(fixFor(e, g), null, 2);
     } else {
       var n = g.byId[s.id];
       $('detail').textContent = n.label + ' (' + (TYPE_LABEL[n.type] || n.type) + ')' + (n.crownJewel ? '\nCrown jewel' : '') + '\nExploitable edges: ' + edges.length;
-      $('fix').textContent = edges.length ? JSON.stringify(nodeFix(n, g, a), null, 2) : 'No exploitable edges touch this node.';
     }
+    renderFix();
     btn.disabled = !edges.length;
     var allSev = edges.length && edges.every(function (x) { return state.severed[x.id]; });
     btn.textContent = allSev ? 'Restore Attack Path' : 'Sever Attack Path';
@@ -847,6 +990,169 @@
     refresh();
   }
 
+  function resetAll() {
+    stopSim(true);
+    state.severed = {}; state.sel = null; state.query = ''; $('search').value = '';
+    state.view = { x: 0, y: 0, k: 1 };
+    refresh();
+  }
+
+  /* ---------- telemetry console ---------- */
+  function logLine(cls, text) {
+    var body = $('console-body'), row = html('div', 'logline ' + (cls || ''), null, body);
+    if (text) row.appendChild(document.createTextNode(text));
+    while (body.children && body.children.length > 400) body.removeChild(body.children[0]);
+    body.scrollTop = body.scrollHeight || 0;
+    return row;
+  }
+
+  function logEvent(ev) {
+    var row = logLine('');
+    if (ev.mitre) html('span', 'mitre', ev.mitre, row);
+    html('span', 'src', '[' + ev.source + '] ', row);
+    row.appendChild(document.createTextNode('hop ' + ev.hop + ': ' + ev.from + ' -> ' + ev.to + ' ' + ev.eventName + ' '));
+    html('div', '', JSON.stringify(ev.json), row);
+    html('div', 'cmd', '$ ' + ev.cli, row);
+  }
+
+  /* ---------- breach simulation ---------- */
+  function simPaths() {
+    var a = state.analysis, sp = selPathEdges();
+    if (sp && sp.length && sp.every(function (e) { return !state.severed[e.id]; })) return [sp];
+    var seen = {}, out = [];
+    a.paths.forEach(function (p) {
+      var j = p[p.length - 1].to;
+      if (!seen[j]) { seen[j] = true; out.push(p); }
+    });
+    return out;
+  }
+
+  function setSimUi(on) {
+    var b = $('simulate');
+    b.textContent = on ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
+    b.className = 'btn attack' + (on ? ' running' : '');
+  }
+
+  function stopSim(clear) {
+    if (sim && sim.raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sim.raf);
+    var had = !!sim;
+    sim = null;
+    setSimUi(false);
+    if (clear) state.compromised = {};
+    if (had && state.graph) draw();
+  }
+
+  function simulate() {
+    if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    var paths = simPaths();
+    state.compromised = {};
+    if (!paths.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
+    var hops = [];
+    paths.forEach(function (p, pi) {
+      simulationEvents(p, state.graph).forEach(function (ev, i) { hops.push({ edge: p[i], ev: ev, first: i === 0, pi: pi, last: i === p.length - 1 }); });
+    });
+    logLine('info', '[sim] breach simulation started: ' + paths.length + ' path(s), speed ' + state.speed + 'x');
+    sim = { hops: hops, i: 0, t0: null, raf: null, dot: null, x: 0, y: 0, started: -1 };
+    setSimUi(true);
+    draw();
+    sim.raf = requestAnimationFrame(simStep);
+  }
+
+  function simStep(ts) {
+    if (!sim) return;
+    var h = sim.hops[sim.i], geo = state.geom[h.edge.id];
+    if (sim.t0 === null) { sim.t0 = ts; }
+    if (sim.started !== sim.i) {
+      sim.started = sim.i;
+      if (h.first) logLine('info', '[sim] attacker enters via Internet, target ' + state.graph.byId[h.edge.to].label);
+      logEvent(h.ev);
+    }
+    var f = (ts - sim.t0) / (1000 / state.speed);
+    if (f >= 1) {
+      state.compromised[h.edge.to] = true;
+      if (h.last) logLine('bad', '[sim] crown jewel compromised: ' + state.graph.byId[h.edge.to].label);
+      sim.i++; sim.t0 = null;
+      if (sim.i >= sim.hops.length) {
+        var n = Object.keys(state.compromised).length;
+        logLine('info', '[sim] simulation complete, ' + n + ' node(s) compromised');
+        sim = null; setSimUi(false); draw();
+        return;
+      }
+      draw();
+    } else if (geo && sim.dot) {
+      var pt = bez(geo, Math.max(0, f));
+      sim.x = pt.x; sim.y = pt.y;
+      sim.dot.setAttribute('cx', pt.x); sim.dot.setAttribute('cy', pt.y);
+    }
+    sim.raf = requestAnimationFrame(simStep);
+  }
+
+  /* ---------- zoom, pan, search ---------- */
+  function zoomBy(factor) {
+    var v = state.view, k = Math.max(0.4, Math.min(4, v.k * factor)), r = k / v.k;
+    v.x = VW / 2 - (VW / 2 - v.x) * r; v.y = VH / 2 - (VH / 2 - v.y) * r; v.k = k;
+    applyView(false);
+  }
+
+  function centerOnMatch() {
+    var p = state.firstMatch;
+    if (!p) return;
+    state.view.x = VW / 2 - p.x * state.view.k; state.view.y = VH / 2 - p.y * state.view.k;
+    applyView(false);
+  }
+
+  function setupPan(svg) {
+    var drag = null;
+    svg.addEventListener('mousedown', function (ev) { drag = { x: ev.clientX, y: ev.clientY, vx: state.view.x, vy: state.view.y }; });
+    svg.addEventListener('mousemove', function (ev) {
+      if (!drag) return;
+      var w = (svg.getBoundingClientRect && svg.getBoundingClientRect().width) || VW, s = VW / w;
+      state.view.x = drag.vx + (ev.clientX - drag.x) * s; state.view.y = drag.vy + (ev.clientY - drag.y) * s;
+      applyView(true);
+    });
+    var end = function () { drag = null; };
+    svg.addEventListener('mouseup', end); svg.addEventListener('mouseleave', end);
+    svg.addEventListener('wheel', function (ev) { if (ev.preventDefault) ev.preventDefault(); zoomBy(ev.deltaY < 0 ? 1.15 : 1 / 1.15); });
+  }
+
+  /* ---------- exports and clipboard ---------- */
+  function download(name, mime, text) {
+    var blob = new Blob([text], { type: mime }), url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function reportState() { return { graph: state.graph, severed: state.severed, presetKey: state.presetKey, generatedAt: new Date().toISOString() }; }
+
+  function copyText(text) {
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () { fallbackCopy(text); });
+    }
+    fallbackCopy(text);
+  }
+
+  function fallbackCopy(text) {
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); } catch (err) { /* clipboard unavailable */ }
+    document.body.removeChild(ta);
+  }
+
+  /* ---------- keyboard ---------- */
+  function onKey(ev) {
+    var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toUpperCase() : '';
+    if (ev.key === 'Escape' && state.query) { state.query = ''; $('search').value = ''; draw(); return; }
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    var k = ev.key;
+    if (k === ' ' || k === 'Spacebar') { if (ev.preventDefault) ev.preventDefault(); simulate(); }
+    else if (k === 's' || k === 'S') toggleSever();
+    else if (k === 'r' || k === 'R') resetAll();
+  }
+
   function init() {
     var sel = $('preset');
     Object.keys(PRESETS).forEach(function (k) {
@@ -862,10 +1168,31 @@
     $('sever').addEventListener('click', toggleSever);
     $('severall').addEventListener('click', function () { setAll(true); });
     $('restore').addEventListener('click', function () { setAll(false); });
-    $('copy').addEventListener('click', function () {
-      if (navigator.clipboard) navigator.clipboard.writeText($('fix').textContent);
+    $('copy').addEventListener('click', function () { copyText($('fix').textContent); });
+    ['json', 'terraform', 'cli'].forEach(function (t) { $('tab-' + t).addEventListener('click', function () { setTab(t); }); });
+    $('simulate').addEventListener('click', simulate);
+    $('speed').addEventListener('click', function () { state.speed = state.speed === 1 ? 2 : 1; $('speed').textContent = state.speed + 'x'; });
+    $('zin').addEventListener('click', function () { zoomBy(1.25); });
+    $('zout').addEventListener('click', function () { zoomBy(0.8); });
+    $('zreset').addEventListener('click', function () { state.view = { x: 0, y: 0, k: 1 }; applyView(false); });
+    $('search').addEventListener('input', function () { state.query = $('search').value.trim().toLowerCase(); draw(); centerOnMatch(); });
+    $('exp-md').addEventListener('click', function () {
+      download('blastradius-executive-report-' + state.presetKey + '.md', 'text/markdown', buildExecutiveReport(reportState()));
     });
+    $('exp-json').addEventListener('click', function () {
+      download('blastradius-audit-findings-' + state.presetKey + '.json', 'application/json', JSON.stringify(buildAuditFindings(reportState()), null, 2));
+    });
+    $('console-toggle').addEventListener('click', function () {
+      var c = $('console'), collapsed = c.className.indexOf('collapsed') >= 0;
+      c.className = 'console' + (collapsed ? '' : ' collapsed');
+      $('console-toggle').textContent = collapsed ? 'Collapse' : 'Expand';
+      $('console-toggle').setAttribute('aria-expanded', collapsed ? 'true' : 'false');
+    });
+    $('console-clear').addEventListener('click', function () { $('console-body').innerHTML = ''; });
+    setupPan($('graph'));
+    document.addEventListener('keydown', onKey);
     loadPreset('s3rds');
+    logLine('info', '[sim] telemetry console ready. Press Space or Simulate Breach to replay the attack.');
   }
   init();
 })(typeof window !== 'undefined' ? window : this);
