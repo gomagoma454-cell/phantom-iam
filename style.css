@@ -27,7 +27,7 @@ textarea{width:100%;height:480px;padding:8px;resize:vertical;font-size:12px;tab-
 .dot.haunted{background:var(--crimson);box-shadow:0 0 8px var(--crimson)}
 .dot.severed{background:var(--emerald);box-shadow:0 0 8px var(--emerald)}
 .dot.dim{background:#4a4468}
-#graph{width:100%;height:440px;background:#050410;border-radius:8px}
+#graph{width:100%;height:560px;background:#050410;border-radius:8px}
 .score{display:flex;gap:14px;align-items:center}
 .gauge{position:relative;width:110px;height:110px;flex:none}
 .gauge svg{transform:rotate(-90deg);width:100%;height:100%}
@@ -57,7 +57,8 @@ textarea{width:100%;height:480px;padding:8px;resize:vertical;font-size:12px;tab-
 .node.sel rect{fill:#241446}
 .node text{fill:var(--text);font-size:11px;text-anchor:middle;pointer-events:none}
 .node .t{fill:var(--muted);font-size:9px}
-.elabel{fill:var(--muted);font-size:9px;text-anchor:middle;pointer-events:none}
+.elabel{fill:var(--muted);font-size:9px;text-anchor:middle;pointer-events:none;opacity:0;paint-order:stroke;stroke:#050410;stroke-width:3px}
+.elabel.on{opacity:1}
 /* CSPM platform upgrade */
 body{padding-bottom:220px}
 .top{flex-wrap:wrap;gap:10px}
@@ -145,3 +146,57 @@ kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 
 .case-text{margin:0;font-size:12px}
 .case-lesson{color:var(--emerald);font-weight:700}
 .case-fidelity{margin:8px 0 0;font-style:italic}
+
+/* cyber range: zones, decoys, tooltip */
+.lane{pointer-events:none}
+.lane-name{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;opacity:.9}
+.lane-subnet{font-size:9px;fill:var(--muted)}
+.node.decoy rect{stroke:#5aa9ff;stroke-dasharray:4 3}
+.graphbox{position:relative}
+.node-tip{position:absolute;z-index:5;min-width:210px;max-width:250px;pointer-events:none;background:rgba(10,8,20,.96);border:1px solid var(--purple);border-radius:8px;padding:8px 10px;box-shadow:0 0 18px rgba(168,85,247,.45);font-size:12px}
+.tip-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+.tip-icon{font-size:16px}
+.tip-title{font-weight:700;color:var(--text)}
+.tip-tag{font-size:9px;font-weight:700;border-radius:4px;padding:0 5px}
+.tip-tag.crown{background:#ffb020;color:#1a1000}
+.tip-tag.decoy{background:#16315a;color:#9ccbff}
+.tip-row{display:flex;justify-content:space-between;gap:10px}
+.tip-k{color:var(--muted)}
+.tip-v{color:var(--text);text-align:right}
+/* cyber range: HUD, effects, defend live */
+.hud{position:absolute;top:8px;left:50%;transform:translateX(-50%);z-index:4;min-width:340px;max-width:92%;padding:8px 14px;border-radius:10px;background:rgba(10,8,20,.62);border:1px solid rgba(255,45,85,.55);box-shadow:0 0 16px rgba(255,45,85,.25);backdrop-filter:blur(3px);pointer-events:none;text-align:center;font-size:12px}
+.hud-phase{font-weight:700;color:#ffd6de;letter-spacing:.03em}
+.hud-ticker{display:flex;gap:18px;justify-content:center;margin-top:4px;font-variant-numeric:tabular-nums;color:#ffb020;font-weight:700}
+.hud-barwrap{height:5px;margin-top:6px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden}
+.hud-bar{height:100%;width:0;background:linear-gradient(90deg,#ff2d55,#ffb020)}
+.hud-banner{margin-top:4px;font-weight:800;font-size:14px;min-height:0}
+.hud-banner.good{color:#2bff9e;text-shadow:0 0 10px #2bff9e;padding:2px 0}
+.hud-banner.bad{color:#ff2d55;text-shadow:0 0 10px #ff2d55;padding:2px 0}
+.btn.defend{border-color:#2bff9e;color:#2bff9e}
+.btn.defend.running{background:#0f3a2a}
+.ambient{fill:#ff6b8a;filter:drop-shadow(0 0 4px #ff2d55);pointer-events:none;opacity:.85}
+.attacker.packet{r:6;fill:#ff2d55}
+.attacker.stalled{fill:#6b6b80;stroke:#8aa0ff;animation:none}
+.exfil{r:5;pointer-events:none}
+.exfil.gold{fill:#ffd23f;filter:drop-shadow(0 0 6px #ffb020)}
+.exfil.red{fill:#ff2d55;filter:drop-shadow(0 0 6px #ff2d55)}
+.fx{pointer-events:none}
+.fx-ring{fill:none;stroke-width:2.5;vector-effect:non-scaling-stroke;transform-box:fill-box;transform-origin:center;opacity:0;animation:ring 1.6s ease-out forwards}
+.fx-ring.sonar{stroke:#2bd4ff;animation-duration:1.8s}
+.fx-ring.red{stroke:#ff2d55;animation-duration:1.1s}
+.fx-ring.blue{stroke:#4da3ff;animation-duration:1.1s}
+.fx-ring.flash{stroke:#8aa0ff;animation-duration:.9s}
+@keyframes ring{0%{transform:scale(.6);opacity:.95}100%{transform:scale(7);opacity:0}}
+.fx-ring.sonar{animation-name:sonar}
+@keyframes sonar{0%{transform:scale(.6);opacity:.95}100%{transform:scale(26);opacity:0}}
+.fx-pill{animation:drift 2.2s ease-out forwards;opacity:0}
+.fx-pill rect{fill:rgba(20,10,30,.9);stroke:#ffb020}
+.fx-pill.iam rect{stroke:#ff2d55}
+.fx-pill text{fill:#fff;font-size:10px;font-weight:700}
+.fx-pill.lock{animation-duration:1.4s}
+@keyframes drift{0%{transform:translateY(0);opacity:0}15%{opacity:1}80%{opacity:1}100%{transform:translateY(-34px);opacity:0}}
+@media (prefers-reduced-motion:reduce){
+  .ambient,.fx-ring{display:none}
+  .attacker,.fx-pill{animation:none;opacity:1}
+  #viewport{transition:none}
+}
