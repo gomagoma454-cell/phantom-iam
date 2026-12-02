@@ -272,4 +272,67 @@ t('console toggle and editable label cannot inject markup', function () {
   assert.strictEqual(ids.error.textContent, '');
 });
 
+t('story panel ids exist and headings are present', function () {
+  ['story-panel', 'story-left', 'story-right', 'story-analogy', 'story-steps', 'story-consequence', 'story-oneclick', 'story-status', 'case-title', 'case-badges', 'case-happened', 'case-impact', 'case-lesson']
+    .forEach(function (i) { assert.ok(htmlIds.indexOf(i) >= 0, 'missing #' + i); });
+  assert.ok(html.indexOf('What Is Actually Happening? (Plain-English Analogy)') >= 0);
+  assert.ok(html.indexOf('Real-World Breach Precedent') >= 0);
+  assert.strictEqual(Object.keys(api.PRESETS).length, 8);
+  assert.strictEqual(ids.preset.children.length, 8);
+});
+
+t('every preset fills the story panel and the right case study', function () {
+  var incident = { s3rds: /Accenture/, passrole: /Capital One/, hardened: /Zero-Trust/, azure: /SAS Token/, eks: /Tesla/, cicd: /Codecov/, confused: /Uber/, ransom: /Code Spaces/ };
+  Object.keys(incident).forEach(function (k) {
+    sel(k);
+    assert.ok(ids['story-analogy'].textContent.length > 40, k + ' analogy');
+    assert.ok(/What happens if you don't fix this\?/.test(ids['story-consequence'].textContent), k);
+    assert.ok(/How to stop it in 1 click/.test(ids['story-oneclick'].textContent), k);
+    assert.ok(incident[k].test(ids['case-title'].textContent), k + ' ' + ids['case-title'].textContent);
+    assert.ok(ids['case-badges'].children.length >= 3, k + ' badges');
+    assert.ok(ids['case-happened'].textContent.length > 40 && ids['case-impact'].textContent.length > 20 && ids['case-lesson'].textContent.length > 20, k);
+    assert.ok(!/\u2014/.test(ids['story-left'].textContent + ids['story-right'].textContent));
+  });
+  sel('s3rds');
+  assert.ok(/filing cabinet/.test(ids['story-analogy'].textContent) && /acme-backups/.test(ids['story-analogy'].textContent));
+  sel('passrole');
+  assert.ok(/\$270M/.test(ids['case-impact'].textContent));
+});
+
+t('selecting a node, edge or path changes the analogy; severing all celebrates; restore resets', function () {
+  sel('s3rds');
+  var base = ids['story-analogy'].textContent;
+  var gn = ids.graph.children[0].children.filter(function (c) { return /node/.test(c.className); });
+  gn[1].fire('click');
+  var nodeText = ids['story-analogy'].textContent;
+  assert.ok(nodeText !== base && /^Selected: /.test(nodeText), nodeText);
+  var hit = ids.graph.children[0].children.filter(function (c) { return c.className === 'hit'; })[0];
+  hit.fire('click');
+  var edgeText = ids['story-analogy'].textContent;
+  assert.ok(edgeText !== nodeText && /^Selected: /.test(edgeText), edgeText);
+  ids.paths.children[0].fire('click');
+  assert.ok(/^Selected attack path/.test(ids['story-analogy'].textContent));
+  assert.ok(ids['story-steps'].children.length >= 2);
+  ids.severall.click();
+  assert.ok(/Breach path blocked/.test(ids['story-status'].textContent));
+  assert.ok(/Breach path blocked!/.test(ids['story-consequence'].textContent));
+  ids.restore.click();
+  assert.ok(/Breach path open/.test(ids['story-status'].textContent));
+  assert.ok(/What happens if you don't fix this\?/.test(ids['story-consequence'].textContent));
+});
+
+t('partial severing shows progress; custom JSON falls back to generic story', function () {
+  sel('s3rds');
+  ids.paths.children[0].fire('click');
+  key('s');
+  assert.ok(/Progress: \d+ of \d+/.test(ids['story-status'].textContent) || /blocked/.test(ids['story-status'].textContent), ids['story-status'].textContent);
+  var d = JSON.parse(ids.json.value);
+  d.nodes[0].label = 'custom-bucket';
+  ids.json.value = JSON.stringify(d);
+  ids.analyze.click();
+  assert.ok(/custom architecture/.test(ids['case-title'].textContent));
+  assert.ok(/custom-bucket|Internet/.test(ids['story-analogy'].textContent + ids['story-steps'].textContent));
+  sel('s3rds');
+});
+
 console.log('all ' + pass + ' ui smoke tests passed');

@@ -16,6 +16,8 @@ Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla
 - **Multi-cloud remediation** in three tabs: Cloud Policy JSON, Terraform HCL and CLI.
 - **Exports.** Executive report (`.md`) and audit findings (`.json`).
 - **Graph UX.** Pan, wheel zoom, zoom buttons, node search, tabbed fix panel, keyboard shortcuts.
+- **Plain-English story panel** under the graph: an everyday analogy, step-by-step story, impact callout and a one-click fix hint on the left, and a matching real-world breach case study on the right. It updates when you click a node, edge or attack path or sever paths.
+- **8 attack scenarios**, each with analogies, MITRE ATT&CK logs and Terraform/CLI fixes.
 - **Test suite** using only `node:assert` (no npm).
 
 ## Architecture
@@ -177,6 +179,24 @@ Workflow: pick a preset or paste your JSON, read the ranked choke points, apply 
 | `hardened` | Hardened Zero-Trust VPC (AWS) | 0 | 0 |
 | `azure` | Azure Blob to Key Vault Escalation | 1 | 79 |
 | `eks` | Kubernetes EKS Pod Escape to AWS Admin | 1 | 73 |
+| `cicd` | CI/CD Supply Chain Secret Leak to Production Deploy (AWS) | 2 | 83 |
+| `confused` | Over-Privileged Cross-Account IAM Trust (Confused Deputy) (AWS) | 1 | 73 |
+| `ransom` | Public Cloud Snapshot & Backup Ransomware Extortion (AWS) | 2 | 92 |
+
+## Scenarios and real-world breach case studies
+
+The story panel shows the case study for the loaded preset. Only publicly reported facts are used. Where the simulation is an analogy for the real incident rather than a copy of it, the panel says so.
+
+| # | Scenario | Real-world precedent | Year | Key figure |
+|---|---|---|---|---|
+| 1 | Exposed S3 to RDS Crown Jewels | Accenture unsecured S3 buckets (related: Toyota T-Connect) | 2017 (Toyota: 2022) | About 137GB in four public buckets with credentials and keys; no fine publicly reported. Toyota: about 296,000 customer records via a key in a public code repository |
+| 2 | EC2 IAM PassRole Privilege Escalation | Capital One cloud data breach (SSRF and EC2 metadata role theft) | 2019 | About 106 million people; $80M OCC fine plus $190M class action settlement, $270M+ total |
+| 3 | Hardened Zero-Trust VPC | Zero-Trust Reference Architecture (reference design, no breach) | n/a | IMDSv2, private subnets and least-privilege IAM leave 0 attack paths |
+| 4 | Azure Blob to Key Vault Escalation | Microsoft AI research Azure SAS token exposure | 2023 | 38TB exposed, including secrets, private keys and 30,000+ Teams messages; no fine publicly reported |
+| 5 | Kubernetes EKS Pod Escape to AWS Admin | Tesla Kubernetes console breach | 2018 | Passwordless dashboard, exposed AWS credentials, cryptomining; no fine publicly reported |
+| 6 | CI/CD Supply Chain Secret Leak to Production Deploy | Codecov Bash Uploader supply chain breach | 2021 | About 29,000 customers potentially affected; HashiCorp, Twilio and Rapid7 disclosed impact |
+| 7 | Over-Privileged Cross-Account IAM Trust (Confused Deputy) | Uber internal systems breach (analogy: the real entry was contractor credentials and MFA fatigue, then hardcoded admin credentials) | 2022 | Access to AWS and GCP consoles and other internal systems; no fine publicly tied to this incident |
+| 8 | Public Cloud Snapshot & Backup Ransomware Extortion | Code Spaces cloud account takeover | 2014 | Data, backups and configurations deleted after a ransom demand; the company shut down |
 
 These values are asserted by `tests/engine.test.js`.
 
@@ -236,7 +256,7 @@ node tests/engine.test.js
 node tests/ui.smoke.test.js
 ```
 
-The engine tests cover preset scores, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events. The smoke test runs the UI against a minimal fake DOM.
+The engine tests cover preset scores, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 8 presets.
 
 ## Deployment (GitHub Pages)
 
