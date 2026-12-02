@@ -10,7 +10,7 @@ Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla
 - **Attack path discovery.** Depth-first search from the implicit `internet` node to every `crownJewel: true` node.
 - **Blast Radius Risk Score (0 to 100)** that recomputes live as edges are severed.
 - **Choke point ranking.** Path-count betweenness for nodes and edges, with the critical nodes highlighted.
-- **Breach simulation.** Animated step-by-step compromise with a live CloudTrail / Defender / K8s audit style telemetry console.
+- **Breach simulation.** Animated step-by-step compromise with a telemetry console styled after CloudTrail, Azure Activity, K8s audit and VPC/NSG flow logs. Events are synthetic templates, not real log data.
 - **MITRE ATT&CK mapping** for every edge kind.
 - **Compliance mapping** to CIS, NIST SP 800-53 and SOC 2 Type II, with live GAP / REMEDIATED status.
 - **Multi-cloud remediation** in three tabs: Cloud Policy JSON, Terraform HCL and CLI.
@@ -134,7 +134,7 @@ Each edge kind maps to techniques from the Cloud and Enterprise matrices. The ta
 |---|---|---|---|
 | `public-s3` | AWS 2.1.4 | AC-3, SC-7 | CC6.1 |
 | `public-blob` | Azure 3.7 | AC-3, SC-7 | CC6.1 |
-| `open-sg` | AWS 5.2 | SC-7 | CC6.6 |
+| `open-sg` | AWS 5.2 (admin ports 22, 3389, all only) | SC-7 | CC6.6 |
 | `network` | none | SC-7 | CC6.6 |
 | `leaked-creds` | AWS 1.14 | IA-5, SC-12 | CC6.1 |
 | `assume` | AWS 5.6 | AC-6 | CC6.3 |
@@ -151,7 +151,7 @@ Select an edge or node, then choose a tab in the fix panel. The same fix is rend
 
 | Tab | Output |
 |---|---|
-| **Cloud Policy JSON** | Hardened policy or configuration document (copy with **Copy fix JSON**) |
+| **Cloud Policy JSON** | Hardened policy or configuration document (copy with the Copy button, whose label follows the active tab) |
 | **Terraform HCL** | Resources that apply the fix as code |
 | **CLI Remediation** | `aws`, `az` or `kubectl` commands for immediate action |
 
@@ -249,6 +249,8 @@ No build is needed. For local use, open `index.html` directly or run `python3 -m
 
 ## Limitations and future work
 
+- Pan and pinch use pointer events, and `touch-action:none` on the graph means a swipe over it pans the graph instead of scrolling the page. Browser behavior (SVG, animation, pan, keys) is covered only by a fake-DOM test, not a real browser.
+- Pan speed assumes the SVG's `meet` letterboxing; wheel zoom is anchored to the view centre.
 - The model is a static abstraction of the JSON you provide. It does not read live cloud accounts or Terraform state.
 - IAM evaluation covers `Allow`, `Deny`, action and resource globs. Conditions, permissions boundaries, SCPs, session policies and resource policies are not evaluated.
 - Path search is capped near 200 paths, and one score blends all open paths, so very large graphs are summarized rather than exhaustively enumerated.

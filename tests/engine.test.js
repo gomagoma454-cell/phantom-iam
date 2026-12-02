@@ -155,18 +155,55 @@ test('simulationEvents length equals hop count', function () {
       assert.strictEqual(ev.length, p.length);
       ev.forEach(function (x, i) {
         assert.strictEqual(x.hop, i + 1);
-        assert.ok(['CloudTrail', 'Azure Activity', 'K8s Audit'].indexOf(x.source) >= 0);
+        assert.ok(['CloudTrail', 'Azure Activity', 'K8s Audit', 'VPC Flow Logs', 'Azure NSG Flow Logs'].indexOf(x.source) >= 0);
         assert.ok(x.eventName && x.cli && typeof x.json === 'object');
       });
     });
   });
   var az = load('azure'), ev = E.simulationEvents(az.a.paths[0], az.g);
   assert.ok(ev.every(function (x) { return x.source === 'Azure Activity'; }));
-  assert.strictEqual(ev[3].eventName, 'GetSecretValue');
+  assert.strictEqual(ev[3].eventName, 'Microsoft.KeyVault/vaults/secrets/getSecret/action');
   var ek = load('eks'), ee = E.simulationEvents(ek.a.paths[0], ek.g);
   assert.strictEqual(ee[3].eventName, 'AttachRolePolicy');
   assert.strictEqual(ee[3].source, 'CloudTrail');
   assert.strictEqual(ee[2].source, 'K8s Audit');
+});
+
+test('Azure telemetry uses Azure operation names and az commands', function () {
+  var az = load('azure'), ev = E.simulationEvents(az.a.paths[0], az.g);
+  ev.forEach(function (x) {
+    assert.ok(!/^(s3|sts|iam):/.test(x.eventName), x.eventName);
+    assert.ok(!/^aws /.test(x.cli), x.cli);
+  });
+  assert.ok(/^az storage blob download/.test(ev[1].cli));
+  assert.ok(/Microsoft\./.test(ev[1].eventName) && /Microsoft\./.test(ev[2].eventName));
+});
+
+test('network hops are flow logs, not K8s token creations; eventSource is a real service', function () {
+  var ek = load('eks'), ee = E.simulationEvents(ek.a.paths[0], ek.g);
+  assert.strictEqual(ee[0].source, 'VPC Flow Logs');
+  assert.strictEqual(ee[1].source, 'VPC Flow Logs');
+  assert.strictEqual(ee[0].json.dstport, 443);
+  assert.strictEqual(ee[2].source, 'K8s Audit');
+  ['s3rds', 'passrole', 'eks'].forEach(function (k) {
+    var r = load(k);
+    r.a.paths.forEach(function (p) {
+      E.simulationEvents(p, r.g).forEach(function (x) {
+        if (x.source === 'CloudTrail') assert.ok(/^(iam|s3|sts|rds-db|ec2)\.amazonaws\.com$/.test(x.json.eventSource), x.json.eventSource);
+        assert.strictEqual(x.json.simulated, true);
+      });
+    });
+  });
+  var pr = load('passrole'), pe = E.simulationEvents(pr.a.paths[0], pr.g);
+  var att = pe.filter(function (x) { return x.eventName === 'AttachRolePolicy'; });
+  if (att.length) assert.strictEqual(att[0].json.eventSource, 'iam.amazonaws.com');
+});
+
+test('CIS AWS 5.2 only applies to admin ports', function () {
+  function has52(r) { return E.mapCompliance(r.g, r.a, {}).some(function (c) { return c.control === '5.2'; }); }
+  assert.strictEqual(has52(load('s3rds')), false, '443 ingress');
+  assert.strictEqual(has52(load('eks')), false, 'eks 443 ingress');
+  assert.strictEqual(has52(load('passrole')), true, 'port 22 bastion');
 });
 
 var failed = 0;

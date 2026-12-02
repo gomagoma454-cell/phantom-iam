@@ -147,6 +147,14 @@ t('remediation tabs switch content and copy works', function () {
   key('r');
 });
 
+t('Space on a focused button does not start the simulation; copy is disabled with no fix', function () {
+  key('r');
+  var before = ids.simulate.className;
+  key(' ', { tagName: 'BUTTON' });
+  assert.strictEqual(ids.simulate.className, before);
+  assert.strictEqual(ids.copy.disabled, true);
+});
+
 t('node and edge selection', function () {
   var gnodes = ids.graph.children[0].children.filter(function (c) { return /node/.test(c.className); });
   assert.ok(gnodes.length > 0);
@@ -209,10 +217,16 @@ t('zoom, reset view, search and Escape', function () {
   ids.graph.fire('wheel', { deltaY: -100 });
   assert.ok(/scale\(1\.15\)/.test(ids.graph.children[0].attrs.transform));
   ids.zreset.click();
-  ids.graph.fire('mousedown', { clientX: 10, clientY: 10 });
-  ids.graph.fire('mousemove', { clientX: 40, clientY: 30 });
-  ids.graph.fire('mouseup', {});
+  ids.graph.fire('pointerdown', { pointerId: 1, clientX: 10, clientY: 10 });
+  ids.graph.fire('pointermove', { pointerId: 1, clientX: 40, clientY: 30 });
+  ids.graph.fire('pointerup', { pointerId: 1 });
   assert.ok(/translate\(30,20\)/.test(ids.graph.children[0].attrs.transform));
+  ids.zreset.click();
+  ids.graph.fire('pointerdown', { pointerId: 1, clientX: 100, clientY: 100 });
+  ids.graph.fire('pointerdown', { pointerId: 2, clientX: 200, clientY: 100 });
+  ids.graph.fire('pointermove', { pointerId: 2, clientX: 300, clientY: 100 });
+  assert.ok(/scale\(2\)/.test(ids.graph.children[0].attrs.transform), ids.graph.children[0].attrs.transform);
+  ids.graph.fire('pointerup', { pointerId: 1 }); ids.graph.fire('pointerup', { pointerId: 2 });
   ids.zreset.click();
   ids.search.value = 'internet';
   ids.search.fire('input');

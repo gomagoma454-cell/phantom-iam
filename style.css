@@ -109,6 +109,7 @@ kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 
 #viewport{transition:transform .25s ease-out}
 #viewport.nodrag-anim{transition:none}
 .edge.pathsel{stroke-width:5;stroke:#ff6b8a}
+.edge.severed.pathsel{stroke:var(--emerald)}
 .edge.fade,.elabel.fade,.node.fade{opacity:.15}
 .node.compromised rect{fill:#3a0f1c;stroke:var(--crimson);filter:drop-shadow(0 0 10px var(--crimson))}
 .node.match rect{stroke:#ffb020;stroke-width:3;filter:drop-shadow(0 0 8px #ffb020)}

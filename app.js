@@ -424,12 +424,15 @@
     'rbac': [C(CIS_AZ, '8.5', 'Enable role based access control for Azure Key Vault'), C(NIST, 'AC-6', 'Least Privilege'), C(NIST, 'SC-12', 'Cryptographic Key Establishment and Management'), C(SOC2, 'CC6.3', 'Role based access and least privilege')]
   };
 
+  function isAdminPort(port) { return [22, 3389].indexOf(Number(port)) >= 0 || port === 'all' || port === '-1'; }
+
   function mapCompliance(graph, analysis, severed) {
     severed = severed || {};
     var out = {}, order = [];
     graph.edges.forEach(function (e) {
       if (!analysis.vuln[e.id]) return;
       (COMPLIANCE[e.kind] || []).forEach(function (c) {
+        if (e.kind === 'open-sg' && c.framework === CIS_AWS && c.control === '5.2' && !isAdminPort(e.port)) return;
         var key = c.framework + '|' + c.control;
         if (!out[key]) { out[key] = { framework: c.framework, control: c.control, title: c.title, status: 'REMEDIATED', edges: [] }; order.push(key); }
         out[key].edges.push(e.id);
@@ -577,50 +580,70 @@
 
   /* ---------- attack simulation events ---------- */
   var SIM = {
-    'public-s3': { name: 's3:ListObjects', mitre: 'T1530', cli: function (e, f, t) { return 'aws s3 ls s3://' + t.label + ' --no-sign-request'; } },
+    'public-s3': { svc: 's3', name: 's3:ListObjects', mitre: 'T1530', cli: function (e, f, t) { return 'aws s3 ls s3://' + t.label + ' --no-sign-request'; } },
     'public-blob': { name: 'ListBlobs', mitre: 'T1530', cli: function (e, f, t) { return 'az storage blob list --container-name ' + t.label + ' --account-name STORAGE_ACCOUNT --auth-mode login'; } },
-    'leaked-creds': { name: 's3:GetObject', mitre: 'T1552.001', cli: function (e, f, t) { return 'aws s3 cp s3://' + f.label + '/secrets/credentials.json - '; } },
-    'assume': { name: 'sts:AssumeRole', mitre: 'T1552.005', cli: function (e, f, t) { return t.type === 'azure-identity' ? 'curl -H Metadata:true "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net"' : 'curl http://169.254.169.254/latest/meta-data/iam/security-credentials/' + t.label; } },
-    'assume-role': { name: 'sts:AssumeRole', mitre: 'T1078.004', cli: function (e, f, t) { return 'aws sts assume-role --role-arn ' + (t.arn || 'arn:aws:iam::ACCOUNT:role/' + t.label) + ' --role-session-name pentest'; } },
-    'passrole': { name: 'iam:PassRole', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type t3.micro --iam-instance-profile Name=' + t.label; } },
-    'attach-policy': { name: 'AttachRolePolicy', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws iam attach-role-policy --role-name ' + t.label + ' --policy-arn arn:aws:iam::aws:policy/AdministratorAccess'; } },
+    'leaked-creds': { svc: 's3', name: 's3:GetObject', mitre: 'T1552.001', cli: function (e, f, t) { return 'aws s3 cp s3://' + f.label + '/secrets/credentials.json - '; } },
+    'assume': { svc: 'sts', name: 'sts:AssumeRole', mitre: 'T1552.005', cli: function (e, f, t) { return t.type === 'azure-identity' ? 'curl -H Metadata:true "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net"' : 'curl http://169.254.169.254/latest/meta-data/iam/security-credentials/' + t.label; } },
+    'assume-role': { svc: 'sts', name: 'sts:AssumeRole', mitre: 'T1078.004', cli: function (e, f, t) { return 'aws sts assume-role --role-arn ' + (t.arn || 'arn:aws:iam::ACCOUNT:role/' + t.label) + ' --role-session-name pentest'; } },
+    'passrole': { svc: 'iam', name: 'iam:PassRole', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type t3.micro --iam-instance-profile Name=' + t.label; } },
+    'attach-policy': { svc: 'iam', name: 'AttachRolePolicy', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws iam attach-role-policy --role-name ' + t.label + ' --policy-arn arn:aws:iam::aws:policy/AdministratorAccess'; } },
     'iam-data': { name: null, mitre: 'T1530', cli: function (e, f, t) { return t.type === 's3' ? 'aws s3 sync s3://' + t.label + ' ./loot' : 'aws rds generate-db-auth-token --hostname ' + t.label + ' --port 5432 --username app'; } },
-    'open-sg': { name: 'ConnectionAccepted', mitre: 'T1190', cli: function (e, f, t) { return 'nmap -Pn -p ' + (Number(e.port) || 443) + ' ' + t.label; } },
-    'network': { name: 'ConnectionAccepted', mitre: 'T1021', cli: function (e, f, t) { return 'nc -zv ' + t.label + ' ' + (Number(e.port) || 0); } },
-    'irsa': { name: 'create serviceaccounts/token', mitre: 'T1078.004', cli: function (e, f, t) { return 'kubectl exec ' + f.label + ' -- cat /var/run/secrets/eks.amazonaws.com/serviceaccount/token'; } },
+    'open-sg': { name: 'ACCEPT', mitre: 'T1190', cli: function (e, f, t) { return 'nmap -Pn -p ' + (Number(e.port) || 443) + ' ' + t.label; } },
+    'network': { name: 'ACCEPT', mitre: 'T1021', cli: function (e, f, t) { return 'nc -zv ' + t.label + ' ' + (Number(e.port) || 0); } },
+    'irsa': { svc: 'sts', name: 'AssumeRoleWithWebIdentity', mitre: 'T1078.004', cli: function (e, f, t) { return 'kubectl exec ' + f.label + ' -- cat /var/run/secrets/eks.amazonaws.com/serviceaccount/token'; } },
     'rbac': { name: 'GetSecretValue', mitre: 'T1555.006', cli: function (e, f, t) { return 'az keyvault secret list --vault-name ' + t.label + '\naz keyvault secret show --vault-name ' + t.label + ' --name db-password'; } }
   };
 
+  var NETWORK_KINDS = ['open-sg', 'network'];
+
+  function isAzureHop(from, to) { return /^(azure|keyvault)/.test(from.type + '') || /^(azure|keyvault)/.test(to.type + ''); }
+
   function simulationSource(edge, from, to) {
     var cloudOnly = ['attach-policy', 'passrole', 'assume-role', 'iam-data'].indexOf(edge.kind) >= 0;
-    var azure = /^(azure|keyvault)/.test(from.type + '') || /^(azure|keyvault)/.test(to.type + '');
+    var azure = isAzureHop(from, to);
     var k8s = /^k8s/.test(to.type + '') || edge.kind === 'irsa';
+    if (NETWORK_KINDS.indexOf(edge.kind) >= 0) return azure ? 'Azure NSG Flow Logs' : 'VPC Flow Logs';
     if (azure) return 'Azure Activity';
     if (cloudOnly || !k8s) return 'CloudTrail';
     return 'K8s Audit';
   }
 
+  /* Azure-specific replacements for kinds whose default template is AWS flavoured */
+  var SIM_AZURE = {
+    'leaked-creds': { name: 'Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read', cli: function (e, f) { return 'az storage blob download --container-name ' + f.label + ' --account-name STORAGE_ACCOUNT --name secrets/credentials.json --file -'; } },
+    'assume': { name: 'Microsoft.ManagedIdentity/userAssignedIdentities/assign/action' },
+    'rbac': { name: 'Microsoft.KeyVault/vaults/secrets/getSecret/action' }
+  };
+
   function simulationEvents(path, graph) {
     return path.map(function (e, i) {
       var from = graph.byId[e.from], to = graph.byId[e.to], m = SIM[e.kind] || { name: 'Unknown', mitre: '', cli: function () { return '# n/a'; } };
       var source = simulationSource(e, from, to);
-      var name = m.name || (to.type === 's3' ? 's3:GetObject' : 'rds-db:connect');
+      var az = isAzureHop(from, to) && SIM_AZURE[e.kind];
+      var name = (az && az.name) || m.name || (to.type === 's3' ? 's3:GetObject' : 'rds-db:connect');
+      var cli = az && az.cli ? az.cli(e, from, to) : m.cli(e, from, to);
+      var svc = m.svc || (m.name ? '' : to.type === 's3' ? 's3' : 'rds-db');
+      var shortName = name.replace(/^[a-z0-9-]+:/, '');
       var now = '2025-01-01T00:' + (i < 10 ? '0' + i : i) + ':00Z';
       var actor = from.id === 'internet' ? 'anonymous' : from.label;
+      var srcIp = from.id === 'internet' ? '203.0.113.50' : '10.0.1.25';
       var json;
       if (source === 'CloudTrail') {
-        json = { eventVersion: '1.08', eventTime: now, eventSource: (name.split(':')[0] || 'aws') + '.amazonaws.com', eventName: name.replace(/^[a-z0-9-]+:/, ''), awsRegion: 'us-east-1',
-          sourceIPAddress: from.id === 'internet' ? '203.0.113.50' : '10.0.1.25', userIdentity: { type: from.id === 'internet' ? 'Anonymous' : 'AssumedRole', principalId: actor },
-          requestParameters: { resource: to.arn || to.label }, readOnly: /^(List|Get)/.test(name.replace(/^[a-z0-9-]+:/, '')) };
+        json = { eventVersion: '1.08', eventTime: now, eventSource: (svc || name.split(':')[0] || 'aws') + '.amazonaws.com', eventName: shortName, awsRegion: 'us-east-1',
+          sourceIPAddress: srcIp, userIdentity: { type: from.id === 'internet' ? 'Anonymous' : 'AssumedRole', principalId: actor },
+          requestParameters: { resource: to.arn || to.label }, readOnly: /^(List|Get)/.test(shortName), simulated: true };
       } else if (source === 'Azure Activity') {
         json = { time: now, operationName: name, category: e.kind === 'rbac' ? 'Administrative' : 'Authorization', resourceId: to.arn || to.label,
-          caller: actor, callerIpAddress: from.id === 'internet' ? '203.0.113.50' : '10.1.0.4', level: 'Informational', resultType: 'Success' };
+          caller: actor, callerIpAddress: from.id === 'internet' ? '203.0.113.50' : '10.1.0.4', level: 'Informational', resultType: 'Success', simulated: true };
+      } else if (source === 'VPC Flow Logs' || source === 'Azure NSG Flow Logs') {
+        json = { version: 2, start: now, srcaddr: srcIp, dstaddr: '10.0.2.17', srcport: 49152, dstport: Number(e.port) || 0, protocol: 6, action: 'ACCEPT', 'log-status': 'OK',
+          flow: from.label + ' -> ' + to.label, simulated: true };
       } else {
         json = { kind: 'Event', apiVersion: 'audit.k8s.io/v1', level: 'RequestResponse', stage: 'ResponseComplete', requestReceivedTimestamp: now,
           verb: 'create', user: { username: 'system:serviceaccount:default:' + actor }, objectRef: { resource: 'serviceaccounts', subresource: 'token', name: to.label },
-          sourceIPs: ['10.0.2.17'], responseStatus: { code: 201 } };
+          sourceIPs: ['10.0.2.17'], responseStatus: { code: 201 }, simulated: true };
       }
-      return { hop: i + 1, from: from.label, to: to.label, edge: e.id, mitre: m.mitre, source: source, eventName: name, json: json, cli: m.cli(e, from, to) };
+      return { hop: i + 1, from: from.label, to: to.label, edge: e.id, mitre: m.mitre, source: source, eventName: name, json: json, cli: cli };
     });
   }
 
@@ -937,6 +960,7 @@
     var fix = currentFix();
     $('fix').textContent = fix ? fix[state.tab] : (state.sel ? 'No exploitable edges touch this selection.' : 'Select a node, edge or attack path.');
     $('copy').textContent = TAB_LABEL[state.tab];
+    $('copy').disabled = !fix;
   }
 
   function setTab(tab) {
@@ -1010,7 +1034,7 @@
     var row = logLine('');
     if (ev.mitre) html('span', 'mitre', ev.mitre, row);
     html('span', 'src', '[' + ev.source + '] ', row);
-    row.appendChild(document.createTextNode('hop ' + ev.hop + ': ' + ev.from + ' -> ' + ev.to + ' ' + ev.eventName + ' '));
+    row.appendChild(document.createTextNode('hop ' + ev.hop + ' (simulated): ' + ev.from + ' -> ' + ev.to + ' ' + ev.eventName + ' '));
     html('div', '', JSON.stringify(ev.json), row);
     html('div', 'cmd', '$ ' + ev.cli, row);
   }
@@ -1102,16 +1126,40 @@
   }
 
   function setupPan(svg) {
-    var drag = null;
-    svg.addEventListener('mousedown', function (ev) { drag = { x: ev.clientX, y: ev.clientY, vx: state.view.x, vy: state.view.y }; });
-    svg.addEventListener('mousemove', function (ev) {
+    var pts = {}, drag = null, pinch = null;
+    function count() { return Object.keys(pts).length; }
+    function dist() { var k = Object.keys(pts); return Math.sqrt(Math.pow(pts[k[0]].x - pts[k[1]].x, 2) + Math.pow(pts[k[0]].y - pts[k[1]].y, 2)); }
+    function scale() {
+      var r = svg.getBoundingClientRect && svg.getBoundingClientRect();
+      var w = (r && r.width) || VW, h = (r && r.height) || VH;
+      return VW / w > VH / h ? VW / w : VH / h; /* viewBox units per pixel under preserveAspectRatio meet */
+    }
+    function start(ev) {
+      pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      if (count() === 2) { drag = null; pinch = { d: dist() || 1 }; }
+      else { drag = { x: ev.clientX, y: ev.clientY, vx: state.view.x, vy: state.view.y }; }
+      if (svg.setPointerCapture && ev.pointerId !== undefined) { try { svg.setPointerCapture(ev.pointerId); } catch (err) { /* synthetic pointer */ } }
+    }
+    function move(ev) {
+      if (!pts[ev.pointerId]) return;
+      pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      if (pinch && count() === 2) {
+        var d = dist() || 1; zoomBy(d / pinch.d); pinch.d = d; return;
+      }
       if (!drag) return;
-      var w = (svg.getBoundingClientRect && svg.getBoundingClientRect().width) || VW, s = VW / w;
+      var s = scale();
       state.view.x = drag.vx + (ev.clientX - drag.x) * s; state.view.y = drag.vy + (ev.clientY - drag.y) * s;
       applyView(true);
-    });
-    var end = function () { drag = null; };
-    svg.addEventListener('mouseup', end); svg.addEventListener('mouseleave', end);
+    }
+    function end(ev) {
+      delete pts[ev.pointerId];
+      pinch = null;
+      var k = Object.keys(pts);
+      drag = k.length === 1 ? { x: pts[k[0]].x, y: pts[k[0]].y, vx: state.view.x, vy: state.view.y } : null;
+    }
+    svg.addEventListener('pointerdown', start);
+    svg.addEventListener('pointermove', move);
+    svg.addEventListener('pointerup', end); svg.addEventListener('pointercancel', end); svg.addEventListener('pointerleave', end);
     svg.addEventListener('wheel', function (ev) { if (ev.preventDefault) ev.preventDefault(); zoomBy(ev.deltaY < 0 ? 1.15 : 1 / 1.15); });
   }
 
@@ -1146,6 +1194,7 @@
     var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toUpperCase() : '';
     if (ev.key === 'Escape' && state.query) { state.query = ''; $('search').value = ''; draw(); return; }
     if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
+    if (tag === 'BUTTON' && (ev.key === ' ' || ev.key === 'Spacebar')) return; /* let the focused button handle Space */
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
     if (k === ' ' || k === 'Spacebar') { if (ev.preventDefault) ev.preventDefault(); simulate(); }
@@ -1168,7 +1217,12 @@
     $('sever').addEventListener('click', toggleSever);
     $('severall').addEventListener('click', function () { setAll(true); });
     $('restore').addEventListener('click', function () { setAll(false); });
-    $('copy').addEventListener('click', function () { copyText($('fix').textContent); });
+    $('copy').addEventListener('click', function () {
+      if (!currentFix()) return;
+      copyText($('fix').textContent);
+      $('copy').textContent = 'Copied';
+      setTimeout(function () { $('copy').textContent = TAB_LABEL[state.tab]; }, 1200);
+    });
     ['json', 'terraform', 'cli'].forEach(function (t) { $('tab-' + t).addEventListener('click', function () { setTab(t); }); });
     $('simulate').addEventListener('click', simulate);
     $('speed').addEventListener('click', function () { state.speed = state.speed === 1 ? 2 : 1; $('speed').textContent = state.speed + 'x'; });
