@@ -412,20 +412,20 @@ test('damageAt scales records and cost with progress and clamps', function () {
 
 test('defendTimeline and defendOutcome decide contained vs breached', function () {
   var r = load('s3rds'), p = r.a.paths[0];
-  var tl = E.defendTimeline(p, 3000);
+  var tl = E.defendTimeline(p, 2500);
   assert.strictEqual(tl.length, p.length);
   assert.strictEqual(tl[0].startMs, 0);
-  assert.strictEqual(tl[tl.length - 1].endMs, 3000 * p.length);
+  assert.strictEqual(tl[tl.length - 1].endMs, 2500 * p.length);
   assert.strictEqual(tl[1].startMs, tl[0].endMs);
   assert.strictEqual(E.defendOutcome({ paths: [{ blocked: false, reached: false }], elapsedMs: 100 }).status, 'running');
   var ok = E.defendOutcome({ paths: [{ blocked: true }, { blocked: true }], elapsedMs: 4200 });
   assert.strictEqual(ok.status, 'contained');
   assert.strictEqual(ok.responseMs, 4200);
-  assert.strictEqual(ok.banner, '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized');
+  assert.strictEqual(ok.banner, '\uD83D\uDEE1\uFE0F BREACH CONTAINED! Crown Jewels Saved');
   var bad = E.defendOutcome({ paths: [{ blocked: true }, { reached: true }], elapsedMs: 9000 });
   assert.strictEqual(bad.status, 'breached');
   assert.strictEqual(bad.responseMs, null);
-  assert.strictEqual(bad.banner, '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster');
+  assert.strictEqual(bad.banner, '\uD83D\uDC80 CROWN JEWEL COMPROMISED!');
   assert.strictEqual(E.defendOutcome({ paths: [] }).status, 'running');
 });
 

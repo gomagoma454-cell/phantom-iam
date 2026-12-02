@@ -988,10 +988,10 @@
   }
 
   /* Pure fit: view {x,y,k} that centers bounds inside W x H. Never zooms in past 1 or out past 0.3. */
-  function fitView(bounds, W, H, pad) {
+  function fitView(bounds, W, H, pad, maxK) {
     pad = pad === undefined ? 6 : pad;
     var bw = Math.max(1, bounds.maxX - bounds.minX), bh = Math.max(1, bounds.maxY - bounds.minY);
-    var k = Math.max(0.3, Math.min(1, (W - 2 * pad) / bw, (H - 2 * pad) / bh));
+    var k = Math.max(0.3, Math.min(maxK || 1, (W - 2 * pad) / bw, (H - 2 * pad) / bh));
     return { x: (W - bw * k) / 2 - bounds.minX * k, y: (H - bh * k) / 2 - bounds.minY * k, k: k };
   }
 
@@ -1205,7 +1205,7 @@
   var PHASE_NAMES = ['Recon & Perimeter Sweep', 'Foothold & Credential Theft', 'Parallel Lateral Movement', 'Crown Jewel Exfiltration'];
   var PHASE_IDS = ['recon', 'foothold', 'lateral', 'exfil'];
   var PLAN_MS = { recon: 1400, foothold: 1600, firstHop: 1000, hop: 900, lateralPad: 300, exfil: 2400 };
-  var DEFEND_HOP_MS = 3000;
+  var DEFEND_HOP_MS = 2500;
 
   function buildPhasePlan(paths, graph, severed) {
     severed = severed || {};
@@ -1261,8 +1261,9 @@
     return (path || []).map(function (e, i) { return { hop: i, edgeId: e.id, from: e.from, to: e.to, startMs: i * step, endMs: (i + 1) * step }; });
   }
 
-  var BANNER_CONTAINED = '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized';
-  var BANNER_BREACHED = '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster';
+  var BANNER_CONTAINED = '\uD83D\uDEE1\uFE0F BREACH CONTAINED! Crown Jewels Saved';
+  var BANNER_BREACHED = '\uD83D\uDC80 CROWN JEWEL COMPROMISED!';
+  var BANNER_DEFEND = '\uD83D\uDEE1\uFE0F DEFEND LIVE: Click & Sever the Critical Choke Point before the attacker reaches the Crown Jewel!';
 
   /* state: { paths: [{ blocked, reached }], elapsedMs } */
   function defendOutcome(st) {
@@ -1273,6 +1274,9 @@
   }
 
   var SFX_PLANS = {
+    sonar: [{ type: 'sine', freq: 1320, endFreq: 1320, dur: 0.35, gain: 0.08, delay: 0 }, { type: 'sine', freq: 880, endFreq: 880, dur: 0.5, gain: 0.05, delay: 0.18 }],
+    win: [{ type: 'sine', freq: 523, endFreq: 523, dur: 0.18, gain: 0.07, delay: 0 }, { type: 'sine', freq: 659, endFreq: 659, dur: 0.18, gain: 0.07, delay: 0.16 }, { type: 'sine', freq: 784, endFreq: 784, dur: 0.4, gain: 0.07, delay: 0.32 }],
+    lose: [{ type: 'sawtooth', freq: 440, endFreq: 110, dur: 0.6, gain: 0.06, delay: 0 }, { type: 'square', freq: 220, endFreq: 70, dur: 0.6, gain: 0.04, delay: 0.2 }],
     recon: [{ type: 'sine', freq: 1200, endFreq: 800, dur: 0.5, gain: 0.06, delay: 0 }, { type: 'sine', freq: 1200, endFreq: 800, dur: 0.5, gain: 0.025, delay: 0.25 }],
     zap: [{ type: 'sawtooth', freq: 900, endFreq: 120, dur: 0.18, gain: 0.05, delay: 0 }, { type: 'square', freq: 1800, endFreq: 400, dur: 0.1, gain: 0.025, delay: 0.04 }],
     shield: [{ type: 'square', freq: 140, endFreq: 90, dur: 0.12, gain: 0.05, delay: 0 }, { type: 'triangle', freq: 520, endFreq: 260, dur: 0.2, gain: 0.05, delay: 0.1 }],
@@ -1288,7 +1292,7 @@
     exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport,
     buildPhasePlan: buildPhasePlan, phaseAt: phaseAt, damageAt: damageAt, defendTimeline: defendTimeline, defendOutcome: defendOutcome, sfxPlan: sfxPlan,
-    BANNER_CONTAINED: BANNER_CONTAINED, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
+    BANNER_CONTAINED: BANNER_CONTAINED, BANNER_DEFEND: BANNER_DEFEND, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
 
@@ -1325,6 +1329,7 @@
     state.graph = buildGraph(d); state.severed = {}; state.sel = null;
     state.view = currentFit();
     var first = analyze(state.graph, {});
+    state.primary = first.choke.top.length ? first.choke.top[0] : (first.choke.edges.length ? first.choke.edges[0].id : null);
     state.initialScore = first.score; state.initialPaths = first.paths.length;
     state.storyKey = PRESETS[state.presetKey] && JSON.stringify(d) === JSON.stringify(PRESETS[state.presetKey].data) ? state.presetKey : null;
     refresh();
@@ -1563,8 +1568,9 @@
         el('animateMotion', { dur: '2.6s', repeatCount: 'indefinite', path: d }, amb);
       }
       var hit = el('path', { d: d, 'class': 'hit' }, vp);
-      hit.addEventListener('click', function () { select('edge', e.id); });
-      path.addEventListener('click', function () { select('edge', e.id); });
+      var onEdge = function () { if (sim && sim.mode === 'defend' && defendClick('edge', e.id)) return; select('edge', e.id); };
+      hit.addEventListener('click', onEdge);
+      path.addEventListener('click', onEdge);
       var showLbl = sev || hot || (state.sel && state.sel.type === 'edge' && state.sel.id === e.id);
       var t = el('text', { x: p1.x === p2.x ? mx - 14 : mx, y: (p1.y + p2.y) / 2 - 6, 'class': 'elabel' + (showLbl ? ' on' : '') + (sp && !spEdge[e.id] ? ' fade' : '') }, vp);
       t.textContent = e.label;
@@ -1590,7 +1596,7 @@
         el('rect', { x: -56, y: -7, width: 112, height: 13, rx: 3 }, bg);
         var bt = el('text', { y: 3 }, bg); bt.textContent = 'CRITICAL CHOKE POINT';
       }
-      grp.addEventListener('click', function () { select('node', n.id); });
+      grp.addEventListener('click', function () { if (sim && sim.mode === 'defend' && defendClick('node', n.id)) return; select('node', n.id); });
       grp.addEventListener('mouseenter', function (ev) { showTip(n.id, ev); });
       grp.addEventListener('mousemove', function (ev) { moveTip(ev); });
       grp.addEventListener('mouseleave', hideTip);
@@ -1645,7 +1651,7 @@
 
   function currentFit() {
     var a2 = arrange(state.graph, VW, VH);
-    return fitView(graphBounds(a2.pos, a2.lanes), VW, VH);
+    return fitView(graphBounds(a2.pos, a2.lanes), VW, VH, 24, 2.2);
   }
 
   function fitGraph() {
@@ -1673,7 +1679,12 @@
 
   function currentFix() {
     var s = state.sel, g = state.graph, a = state.analysis;
-    if (!s) return null;
+    if (!s) {
+      var pid = state.primary;
+      if (!pid) return null;
+      var pe = g.edges.filter(function (x) { return x.id === pid; })[0];
+      return pe ? remediation(pe, g, a) : remediation(g.byId[pid], g, a);
+    }
     if (s.type === 'edge') return remediation(g.edges.filter(function (x) { return x.id === s.id; })[0], g, a);
     if (s.type === 'node') {
       if (!selectedEdges().length) return null;
@@ -1684,11 +1695,12 @@
     return { json: JSON.stringify({ Description: 'Fixes for attack path', Fixes: parts.map(function (p) { return { Edge: p.e.from + ' -> ' + p.e.to, Fix: JSON.parse(p.r.json) }; }) }, null, 2), terraform: join('terraform'), cli: join('cli') };
   }
 
-  var TAB_LABEL = { json: 'Copy fix JSON', terraform: 'Copy Terraform', cli: 'Copy CLI commands' };
+  var TAB_LABEL = { json: 'Copy fix JSON', terraform: 'Copy Terraform HCL', cli: 'Copy CLI commands' };
 
   function renderFix() {
     var fix = currentFix();
-    $('fix').textContent = fix ? fix[state.tab] : (state.sel ? 'No exploitable edges touch this selection.' : 'Select a node, edge or attack path.');
+    var head = !state.sel && fix && state.primary && state.graph.byId[state.primary] ? '# Primary choke point remediation: ' + state.graph.byId[state.primary].label + '\n' : '';
+    $('fix').textContent = fix ? (state.tab === 'json' ? '' : head) + fix[state.tab] : (state.sel ? 'No exploitable edges touch this selection.' : 'No exploitable attack path. Nothing to remediate.');
     $('copy').textContent = TAB_LABEL[state.tab];
     $('copy').disabled = !fix;
   }
@@ -1750,6 +1762,7 @@
   function setAll(on) {
     state.severed = {};
     if (on) Object.keys(state.analysis.vuln).forEach(function (id) { state.severed[id] = true; });
+    if (on) playSfx('shield');
     refresh();
   }
 
@@ -1784,13 +1797,14 @@
     catch (err) { return false; }
   }
 
-  var audio = null;
+  var audio = null, audioMade = null;
   function audioCtor() {
     try { return typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext || null) : null; } catch (err) { return null; }
   }
   function ensureAudio() {
-    if (audio) return audio;
-    try { var C2 = audioCtor(); if (C2) audio = new C2(); } catch (err) { audio = null; }
+    var C2 = audioCtor();
+    if (audio && audioMade === C2) return audio;
+    try { audio = C2 ? new C2() : null; audioMade = C2; } catch (err) { audio = null; }
     return audio;
   }
   function playSfx(event) {
@@ -1810,13 +1824,17 @@
       });
     } catch (err) { /* audio is optional; fail silently */ }
   }
-  function toggleSfx() {
+  async function toggleSfx() {
     state.sfx = !state.sfx;
     var b = $('sfx');
     b.textContent = state.sfx ? '\uD83D\uDD0A SFX On' : '\uD83D\uDD07 SFX Off';
+    b.className = 'btn sfx' + (state.sfx ? ' active' : '');
     b.setAttribute('aria-pressed', state.sfx ? 'true' : 'false');
-    if (state.sfx) ensureAudio();
-    playSfx('shield');
+    if (!state.sfx) return;
+    /* The AudioContext must be created and resumed inside the user's click so Chrome autoplay policy allows it. */
+    var ctx = ensureAudio();
+    if (ctx && ctx.resume) { try { await ctx.resume(); } catch (err) { /* stay silent */ } }
+    playSfx('sonar');
   }
 
   var FX_DUR = { radar: 1800, shock: 1100, pill: 2200, shield: 900, lock: 1400 };
@@ -1847,7 +1865,7 @@
   function edgeMid(id) { var g = state.geom[id]; return g ? bez(g, 0.5) : { x: 0, y: 0 }; }
 
   function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
-  function hudShow(on) { var h = $('hud'); if (h) h.style.display = on ? '' : 'none'; }
+  function hudShow(on) { var h = $('hud'); if (h) { h.style.display = on ? '' : 'none'; if (!on) h.className = 'hud'; } }
   function hudPhase(text) { $('hud-phase').textContent = text; }
   function hudDamage(d) {
     $('hud-records').textContent = 'Records Exposed: ' + fmtInt(d.records);
@@ -1873,7 +1891,7 @@
   }
 
   function setSimUi(on, mode) {
-    var b = $('simulate'), d = $('defend');
+    var b = $('simulate'), d = $('defend-live-btn');
     b.textContent = on && mode === 'breach' ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
     b.className = 'btn attack' + (on && mode === 'breach' ? ' running' : '');
     if (d) {
@@ -1894,13 +1912,18 @@
 
   function startLoop() {
     hudShow(true); hudReset();
+    $('hud').className = 'hud' + (sim.mode === 'defend' ? ' defend' : '');
     setSimUi(true, sim.mode);
     draw();
     sim.raf = requestAnimationFrame(simStep);
   }
 
   function simulate() {
-    if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    if (sim) {
+      var wasDefend = sim.mode === 'defend';
+      logLine('info', '[sim] stopped by operator'); stopSim(false);
+      if (!wasDefend) return;
+    }
     var paths = simPaths();
     state.compromised = {};
     if (!paths.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
@@ -1917,8 +1940,30 @@
     startLoop();
   }
 
+  function sevEdgeLive(edge) {
+    if (state.severed[edge.id]) return false;
+    state.severed[edge.id] = true;
+    var m = edgeMid(edge.id);
+    addFx('shock', m.x, m.y, '', 'blue'); addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14);
+    return true;
+  }
+
+  /* In Defend Live a single click on a red edge or node severs it immediately. */
+  function defendClick(type, id) {
+    var g = state.graph, a = state.analysis, any = false;
+    var edges = g.edges.filter(function (e) { return type === 'edge' ? e.id === id : (e.from === id || e.to === id); })
+      .filter(function (e) { return a.hot[e.id] && !state.severed[e.id]; });
+    edges.forEach(function (e) { if (sevEdgeLive(e)) any = true; });
+    if (any) { playSfx('shield'); logLine('info', '[defend] operator severed ' + (type === 'edge' ? 'edge ' + id : 'node ' + id + ' (' + edges.length + ' edge(s))'));
+      state.sel = null; refresh(); }
+    return any;
+  }
+
   function defend() {
-    if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    if (sim && sim.mode === 'defend') { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    if (sim) stopSim(false); /* never run alongside Simulate Breach */
+    state.severed = {}; state.sel = null;
+    refresh(); fitGraph();
     var open = state.analysis.paths.slice();
     state.compromised = {};
     if (!open.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
@@ -1929,7 +1974,8 @@
     logLine('info', '[defend] attacker advancing hop by hop, ' + attackers.length + ' open path(s). Sever the choke point before a crown jewel falls.');
     sim = { mode: 'defend', attackers: attackers, t: 0, real: 0, last: null, raf: null };
     startLoop();
-    hudPhase('\uD83D\uDEE1\uFE0F Defend Live: sever the choke point before the attacker reaches a crown jewel');
+    $('hud').className = 'hud defend';
+    hudPhase(BANNER_DEFEND);
   }
 
   function drawPacket(live, geo, f, cls) {
@@ -2045,8 +2091,11 @@
     var out = defendOutcome({ paths: sim.attackers, elapsedMs: sim.real });
     if (lead && out.status === 'running') {
       leadHop = lead.tl.filter(function (h) { return h.endMs > sim.t; })[0];
-      hudBar(1 - (sim.t - leadHop.startMs) / (leadHop.endMs - leadHop.startMs));
-      hudPhase('\uD83D\uDEE1\uFE0F Defend Live: hop ' + (leadHop.hop + 1) + '/' + lead.tl.length + ' toward ' + (state.graph.byId[leadHop.to] || { label: leadHop.to }).label + '. Sever the choke point now!');
+      var frac = 1 - (sim.t - leadHop.startMs) / (leadHop.endMs - leadHop.startMs);
+      hudBar(frac);
+      hudPhase(BANNER_DEFEND);
+      $('hud-records').textContent = 'Hop ' + (leadHop.hop + 1) + '/' + lead.tl.length + ' toward ' + (state.graph.byId[leadHop.to] || { label: leadHop.to }).label;
+      $('hud-cost').textContent = 'Next hop in ' + (Math.max(0, frac) * DEFEND_HOP_MS / state.speed / 1000).toFixed(1) + 's';
     }
     if (dirty) draw();
     var live = $('fxlive');
@@ -2061,18 +2110,19 @@
     if (out.status !== 'running') {
       var breached = out.status === 'breached', secs = (breached ? sim.real : out.responseMs) / 1000;
       hudBar(0);
-      hudBanner(out.banner, breached ? 'bad' : 'good');
+      hudBanner(breached ? out.banner : out.banner + ' in ' + secs.toFixed(1) + 's', breached ? 'bad' : 'good');
       if (breached) {
         hudDamage(damageAt(currentBreach(), 1));
         var cj = sim.attackers.filter(function (a) { return a.reached; })[0], cp = nodePos(cj.path[cj.path.length - 1].to);
         hudPhase('Crown jewel reached after ' + secs.toFixed(1) + 's');
         logLine('bad', '[defend] ' + out.banner);
         addFx('shock', cp.x, cp.y, '', 'red');
-        playSfx('chime');
+        playSfx('lose');
       } else {
         hudPhase('Response time: ' + secs.toFixed(1) + 's');
+        $('hud-records').textContent = ''; $('hud-cost').textContent = '';
         logLine('info', '[defend] ' + out.banner + ' Response time ' + secs.toFixed(1) + 's');
-        playSfx('shield');
+        playSfx('win');
       }
       sim = null; setSimUi(false); draw();
       return;
@@ -2185,12 +2235,20 @@
     Object.keys(PRESETS).forEach(function (k) {
       var o = document.createElement('option'); o.value = k; o.textContent = PRESETS[k].title; sel.appendChild(o);
     });
-    sel.addEventListener('change', function () { loadPreset(sel.value); });
+    sel.addEventListener('change', function () { loadPreset(sel.value); fitGraph(); });
     $('analyze').addEventListener('click', loadText);
     $('reset').addEventListener('click', function () { loadPreset(sel.value); });
-    $('format').addEventListener('click', function () {
-      try { $('json').value = JSON.stringify(JSON.parse($('json').value), null, 2); $('error').textContent = ''; }
-      catch (err) { $('error').textContent = 'Invalid JSON: ' + err.message; }
+    $('format-btn').addEventListener('click', function () {
+      var badge = $('format-badge');
+      try {
+        $('json').value = JSON.stringify(JSON.parse($('json').value), null, 2);
+        $('error').textContent = '';
+        badge.textContent = '\u2713 JSON formatted'; badge.className = 'format-badge show';
+        setTimeout(function () { badge.textContent = ''; badge.className = 'format-badge'; }, 2000);
+      } catch (err) {
+        badge.textContent = ''; badge.className = 'format-badge';
+        $('error').textContent = 'Invalid JSON: ' + err.message;
+      }
     });
     $('sever').addEventListener('click', toggleSever);
     $('severall').addEventListener('click', function () { setAll(true); });
@@ -2198,12 +2256,13 @@
     $('copy').addEventListener('click', function () {
       if (!currentFix()) return;
       copyText($('fix').textContent);
-      $('copy').textContent = 'Copied';
-      setTimeout(function () { $('copy').textContent = TAB_LABEL[state.tab]; }, 1200);
+      $('copy').textContent = '\u2713 Copied!';
+      $('copy').className = 'btn copied';
+      setTimeout(function () { $('copy').textContent = TAB_LABEL[state.tab]; $('copy').className = 'btn'; }, 1400);
     });
     ['json', 'terraform', 'cli'].forEach(function (t) { $('tab-' + t).addEventListener('click', function () { setTab(t); }); });
     $('simulate').addEventListener('click', simulate);
-    $('defend').addEventListener('click', defend);
+    $('defend-live-btn').addEventListener('click', defend);
     $('sfx').addEventListener('click', toggleSfx);
     $('sfx').textContent = '\uD83D\uDD07 SFX Off';
     $('speed').addEventListener('click', function () { state.speed = state.speed === 1 ? 2 : 1; $('speed').textContent = state.speed + 'x'; });
@@ -2228,6 +2287,7 @@
     setupPan($('graph'));
     document.addEventListener('keydown', onKey);
     loadPreset('s3rds');
+    fitGraph();
     logLine('info', '[sim] telemetry console ready. Press Space or Simulate Breach to replay the attack.');
   }
   init();

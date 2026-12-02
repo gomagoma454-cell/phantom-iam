@@ -14,7 +14,7 @@ Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla
 - **Cinematic 4-phase breach and Live Attack HUD.** Simulate Breach runs Phase 1 Recon & Perimeter Sweep (sonar ring from Internet Entry), Phase 2 Foothold & Credential Theft (shockwave plus floating "Token Stolen" and "IAM Escalated" pills), Phase 3 Parallel Lateral Movement (red packets race down every open branch while blocked or decoy edges flash a shield) and Phase 4 Crown Jewel Exfiltration (gold and red streams flow back to Internet Entry). A translucent HUD over the graph shows the phase and a live "Records Exposed" and "Estimated Breach Cost ($M)" ticker, driven by the scenario's `breach` figures. Phase timing, the ticker and the Defend Live rules are pure exported functions (`buildPhasePlan`, `phaseAt`, `damageAt`, `defendTimeline`, `defendOutcome`, `sfxPlan`).
 - **Defend Live.** The Defend Live button runs the attacker hop by hop in slow motion with a per-hop countdown bar. Sever the critical choke point before a crown jewel falls. If every path is blocked you see "BREACH CONTAINED — Attack Neutralized" with your response time. If the attacker gets through you see "CROWN JEWEL BREACHED — Try Severing the Choke Point Faster".
 - **Ambient flow and sever effects.** Active haunted edges carry flowing particles even when idle, and severing an edge plays a shockwave and shield-lock animation.
-- **Cyber sound effects.** The SFX toggle (off by default) synthesizes a sonar ping, electric zap, shield lock and warning chime with the native Web Audio API. The AudioContext is created only after you click the toggle, and everything is silent if the browser has no Web Audio. No audio files are used.
+- **Cyber sound effects.** The SFX toggle (off by default) synthesizes a sonar ping, electric zap, shield lock and warning chime with the native Web Audio API. The AudioContext is created and resumed inside the toggle's click handler (so Chrome never blocks it), a sonar chime confirms it is on, and everything is silent if the browser has no Web Audio. No audio files are used.
 - **Reduced motion.** With `prefers-reduced-motion: reduce`, ambient particles, rings and drifting animations are disabled and static states are shown.
 - **MITRE ATT&CK mapping** for every edge kind.
 - **Compliance mapping** to CIS, NIST SP 800-53 and SOC 2 Type II, with live GAP / REMEDIATED status.
@@ -293,3 +293,11 @@ No build is needed. For local use, open `index.html` directly or run `python3 -m
 - Edge weights are heuristic, not calibrated against real incident data.
 - Generated Terraform and CLI use placeholder identifiers (account IDs, storage accounts, resource groups) that you must replace.
 - Future work: importers for AWS Config, Azure Resource Graph and `kubectl` output, GCP support, condition-aware IAM evaluation, and SARIF export.
+
+## Control reference
+
+- **Defend Live** (`#defend-live-btn`, key `D`): restores severed edges, auto-fits the graph, pins a Blue Team banner on the canvas with a hop countdown (2.5 s per hop, scaled by 1x/2x) and lets you click any red edge or node to sever it. It ends with `BREACH CONTAINED! Crown Jewels Saved in X.Xs` or `CROWN JEWEL COMPROMISED!`.
+- **SFX** (`#sfx`): lazily creates the AudioContext on click, plays cues on hops, compromises, severing and Defend Live outcomes.
+- **Fit Graph** (`#fit`) also runs on load and on every scenario change.
+- **Hardened fix tabs** default to the primary choke point remediation; the copy button label follows the tab and falls back to `execCommand` where `navigator.clipboard` is unavailable.
+- **Format** (`#format-btn`) pretty-prints the topology JSON and shows a green badge, or an inline error for invalid JSON.

@@ -15,9 +15,9 @@
       <select id="preset"></select>
     </div>
     <button id="simulate" class="btn attack" title="Space">&#9654; Simulate Breach</button>
-    <button id="defend" class="btn defend" title="D">&#128737;&#65039; Defend Live</button>
+    <button id="defend-live-btn" class="btn defend" title="D">&#128737;&#65039; Defend Live</button>
     <button id="speed" class="btn" aria-label="Simulation speed" title="Toggle simulation speed">1x</button>
-    <button id="sfx" class="btn" aria-pressed="false" title="Toggle cyber sound effects">&#128263; SFX Off</button>
+    <button id="sfx" class="btn sfx" aria-pressed="false" title="Toggle cyber sound effects">&#128263; SFX Off</button>
     <span class="btngroup" role="group" aria-label="Zoom">
       <button id="zin" class="btn" aria-label="Zoom in">+</button>
       <button id="zout" class="btn" aria-label="Zoom out">-</button>
@@ -36,7 +36,8 @@
     <div id="error" class="error" role="alert"></div>
     <div class="row">
       <button id="analyze" class="btn primary">Analyze</button>
-      <button id="format" class="btn">Format</button>
+      <button id="format-btn" class="btn">Format</button>
+      <span id="format-badge" class="format-badge" role="status" aria-live="polite"></span>
       <button id="reset" class="btn">Reset preset</button>
     </div>
     <p class="hint">Edit IAM statements, security group ingress, or links, then Analyze. The graph is derived from this JSON.</p>
