@@ -14,9 +14,9 @@ function sevAll(a) { var s = {}; Object.keys(a.vuln).forEach(function (id) { s[i
 var tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 
-test('preset scores are unchanged', function () {
-  assert.strictEqual(load('s3rds').a.score, 97);
-  assert.strictEqual(load('passrole').a.score, 91);
+test('dense preset scores use the soft knee curve and hardened stays 0', function () {
+  assert.strictEqual(load('s3rds').a.score, 82);
+  assert.strictEqual(load('passrole').a.score, 86);
   assert.strictEqual(load('hardened').a.score, 0);
 });
 
@@ -36,8 +36,8 @@ test('explicit Deny overrides Allow for attach-policy', function () {
   var r = load('eks', function (d) {
     d.iamPolicies[0].statements.push({ Effect: 'Deny', Action: 'iam:AttachRolePolicy', Resource: '*' });
   });
-  assert.strictEqual(r.a.paths.length, 0);
-  assert.strictEqual(r.a.score, 0);
+  assert.ok(!r.a.paths.some(function (p) { return p[p.length - 1].to === 'org-admin'; }), 'org-admin branch is closed');
+  assert.strictEqual(r.a.paths.length, 2, 'metrics-pod branch to kms and stripe stays open');
 });
 
 test('iam:* grants attach-policy', function () {
@@ -48,7 +48,8 @@ test('iam:* grants attach-policy', function () {
 
 test('azure roleAssignments: unknown role grants nothing; bad principal is invalid', function () {
   var r = load('azure', function (d) { d.roleAssignments[0].role = 'Reader'; });
-  assert.strictEqual(r.a.paths.length, 0);
+  assert.ok(!r.a.paths.some(function (p) { return p[p.length - 1].to === 'kv'; }), 'prod-kv-secrets is no longer reachable');
+  assert.strictEqual(r.a.paths.length, 2);
   var d = JSON.parse(JSON.stringify(E.PRESETS.azure.data));
   d.roleAssignments[0].principal = 'nope';
   assert.ok(E.validate(d));
@@ -61,7 +62,7 @@ test('choke points on s3rds, eks, azure', function () {
   assert.ok(load('eks').a.choke.top.length >= 1);
   assert.ok(load('azure').a.choke.top.indexOf('vm') >= 0);
   assert.strictEqual(load('hardened').a.choke.top.length, 0);
-  assert.strictEqual(load('s3rds').a.score, 97);
+  assert.strictEqual(load('s3rds').a.score, 82);
 });
 
 test('describePath metadata', function () {
@@ -97,7 +98,7 @@ test('compliance status flips after severing', function () {
     assert.ok(/NIST SP 800-53/.test(frameworks) && /SOC 2/.test(frameworks));
   });
   var r2 = load('azure'), one = {};
-  one[r2.a.paths[0][0].id] = true;
+  r2.g.edges.forEach(function (e) { if (e.kind === 'public-blob') one[e.id] = true; });
   var part = E.mapCompliance(r2.g, r2.a, one);
   assert.ok(part.some(function (c) { return c.status === 'REMEDIATED'; }));
   assert.ok(part.some(function (c) { return c.status === 'GAP'; }));
@@ -224,11 +225,11 @@ test('port all produces protocol -1 fixes, never port 0', function () {
   assert.ok(/--protocol tcp --port 22/.test(p22.cli));
 });
 
-test('8 presets, scores unchanged, new presets have paths and sever to 0', function () {
+test('8 presets, dense scores, new presets have paths and sever to 0', function () {
   assert.deepStrictEqual(Object.keys(E.PRESETS), ['s3rds', 'passrole', 'hardened', 'azure', 'eks', 'cicd', 'confused', 'ransom']);
-  assert.strictEqual(load('azure').a.score, 79);
-  assert.strictEqual(load('eks').a.score, 73);
-  var exp = { cicd: 83, confused: 73, ransom: 92 };
+  assert.strictEqual(load('azure').a.score, 86);
+  assert.strictEqual(load('eks').a.score, 82);
+  var exp = { cicd: 85, confused: 84, ransom: 88 };
   ['cicd', 'confused', 'ransom'].forEach(function (k) {
     var r = load(k);
     assert.strictEqual(r.a.score, exp[k], k + ' score');
@@ -273,6 +274,107 @@ test('STORIES and CASE_STUDIES cover all presets with required fields and no em 
   Object.keys(E.PRESETS).forEach(function (k) { load(k).g.edges.forEach(function (e) { kinds[e.kind] = 1; }); });
   Object.keys(kinds).forEach(function (kd) { assert.ok(E.EDGE_STORY[kd], 'edge story ' + kd); });
   assert.ok(E.NODE_STORY.internet && E.NODE_STORY.role);
+});
+
+
+test('every preset is a dense 10-13 node topology with zones, decoys and crown jewels', function () {
+  Object.keys(E.PRESETS).forEach(function (k) {
+    var r = load(k), n = r.g.nodes.length;
+    assert.ok(n >= 10 && n <= 13, k + ' has ' + n + ' nodes');
+    r.g.nodes.forEach(function (x) { assert.ok(E.ZONES[E.zoneOf(x)], k + ' zone ' + x.id); });
+    var used = {}; r.g.nodes.forEach(function (x) { used[E.zoneOf(x)] = true; });
+    assert.ok(Object.keys(used).length >= 4, k + ' spans 4+ zones');
+    var decoys = E.decoyNodes(r.g);
+    assert.ok(decoys.length >= 1, k + ' has a decoy');
+    r.a.paths.forEach(function (p) {
+      p.forEach(function (e) { assert.ok(decoys.indexOf(e.to) < 0 && decoys.indexOf(e.from) < 0, k + ' decoy on a path'); });
+    });
+    r.g.edges.forEach(function (e) { assert.ok(decoys.indexOf(e.to) < 0 || e.from !== 'internet', k + ' internet reaches a decoy'); });
+    var crowns = r.g.nodes.filter(function (x) { return x.crownJewel; });
+    assert.ok(crowns.length >= 2, k + ' crown jewels');
+    assert.ok(E.PRESETS[k].breach && typeof E.PRESETS[k].breach.records === 'number' && typeof E.PRESETS[k].breach.costM === 'number', k + ' breach data');
+    if (k !== 'hardened') assert.ok(r.a.paths.length >= 3, k + ' has parallel attack vectors');
+  });
+  assert.strictEqual(load('hardened').a.paths.length, 0);
+  assert.strictEqual(E.PRESETS.hardened.breach.costM, 0);
+  assert.strictEqual(E.PRESETS.passrole.breach.costM, 270);
+  var names = {};
+  Object.keys(E.PRESETS).forEach(function (k) { load(k).g.nodes.forEach(function (x) { names[x.label] = true; }); });
+  ['waf-protected-api', 'isolated-audit-logs', 'kms-master-keys', 'stripe-billing-vault', 'prod-customers-db'].forEach(function (l) { assert.ok(names[l], l); });
+});
+
+test('validate rejects unknown zones and zones carry into the graph', function () {
+  var d = JSON.parse(JSON.stringify(E.PRESETS.s3rds.data));
+  d.nodes[0].zone = 'moon';
+  assert.ok(/unknown zone/.test(E.validate(d)));
+  assert.strictEqual(load('s3rds').g.byId.proddb.zone, 'crown');
+  assert.strictEqual(E.zoneOf({ id: 'x', type: 'role' }), 'identity');
+  assert.strictEqual(E.zoneOf({ id: 'x', type: 'rds', crownJewel: true }), 'crown');
+  assert.strictEqual(E.zoneOf({ id: 'internet', type: 'internet' }), 'edge');
+  assert.deepStrictEqual(E.ZONE_ORDER, ['edge', 'compute', 'identity', 'data', 'crown']);
+  assert.strictEqual(E.ZONES.edge.subnet, 'DMZ / Public Subnet');
+  assert.strictEqual(E.ZONES.crown.subnet, 'Restricted Data Vault');
+});
+
+test('downstreamCount and exploitDifficulty', function () {
+  var r = load('s3rds');
+  assert.strictEqual(E.downstreamCount(r.g, 'proddb', {}), 0);
+  assert.ok(E.downstreamCount(r.g, 'internet', {}) >= 6);
+  assert.strictEqual(E.downstreamCount(r.g, 'app-role', {}), 1);
+  var all = sevAll(r.a);
+  assert.strictEqual(E.downstreamCount(r.g, 'internet', all), 0);
+  assert.strictEqual(E.exploitDifficulty(r.g, 'internet', {}), 'N/A');
+  assert.strictEqual(E.exploitDifficulty(r.g, 'waf-api', {}), 'Hardened');
+  assert.strictEqual(E.exploitDifficulty(r.g, 'backups', {}), 'Easy');
+  assert.strictEqual(E.exploitDifficulty(r.g, 'web', {}), 'Moderate');
+  assert.strictEqual(E.exploitDifficulty(r.g, 'proddb', all), 'Hardened');
+  var p = load('passrole');
+  assert.strictEqual(E.exploitDifficulty(p.g, 'bastion', {}), 'Trivial');
+  var ins = E.nodeInspector(r.g, 'proddb', {});
+  assert.strictEqual(ins.zone, 'Crown Jewels');
+  assert.strictEqual(ins.subnet, 'Restricted Data Vault');
+  assert.strictEqual(ins.type, 'RDS');
+  assert.ok(ins.icon && ins.crownJewel === true && ins.downstream === 0 && ins.difficulty);
+  assert.strictEqual(E.nodeInspector(r.g, 'nope', {}), null);
+});
+
+test('layout places nodes in zone lanes without overlap and fitView frames them', function () {
+  Object.keys(E.PRESETS).forEach(function (k) {
+    var r = load(k), W = 1000, H = 560;
+    var pos = E.layout(r.g, W, H), lanes = E.zoneLanes(r.g, W, H);
+    assert.ok(lanes.length >= 4 && lanes.length <= 5, k + ' lanes');
+    r.g.nodes.forEach(function (n) {
+      var p = pos[n.id], lane = lanes.filter(function (l) { return l.zone === E.zoneOf(n); })[0];
+      assert.ok(p && lane, k + ' ' + n.id);
+      assert.ok(p.x - 68 >= lane.x && p.x + 68 <= lane.x + lane.w, k + ' ' + n.id + ' inside lane x');
+      assert.ok(p.y - 22 >= lane.y && p.y + 22 <= lane.y + lane.h, k + ' ' + n.id + ' inside lane y');
+    });
+    var ids = Object.keys(pos);
+    for (var i = 0; i < ids.length; i++) for (var j = i + 1; j < ids.length; j++) {
+      var a = pos[ids[i]], b = pos[ids[j]];
+      assert.ok(Math.abs(a.x - b.x) >= 136 || Math.abs(a.y - b.y) >= 44, k + ' overlap ' + ids[i] + ' ' + ids[j]);
+    }
+    var v = E.fitView(E.graphBounds(pos, lanes), W, H);
+    assert.ok(v.k > 0.9 && v.k <= 1, k + ' fits at full size ' + v.k);
+  });
+  var big = E.fitView({ minX: 0, minY: 0, maxX: 2000, maxY: 1000 }, 1000, 500, 0);
+  assert.strictEqual(big.k, 0.5);
+  assert.strictEqual(big.x, 0);
+  assert.strictEqual(big.y, 0);
+  var small = E.fitView({ minX: 100, minY: 100, maxX: 200, maxY: 200 }, 1000, 500, 0);
+  assert.strictEqual(small.k, 1);
+  assert.strictEqual(small.x, 350);
+  assert.strictEqual(small.y, 100);
+  assert.ok(E.fitView({ minX: 0, minY: 0, maxX: 100000, maxY: 100000 }, 1000, 500, 0).k >= 0.3);
+});
+
+test('kms crown jewels produce iam-data edges with kms remediation', function () {
+  var r = load('eks');
+  var e = r.g.edges.filter(function (x) { return x.label === 'kms:Decrypt'; })[0];
+  assert.ok(e && e.kind === 'iam-data' && e.to === 'kms');
+  assert.ok(/kms:Decrypt/.test(E.remediation(e, r.g).json));
+  assert.ok(/aws kms decrypt/.test(E.simulationEvents([e], r.g)[0].cli));
+  assert.strictEqual(E.describePath([e], r.g).blastRadius.dataClass, 'Encryption keys');
 });
 
 var failed = 0;

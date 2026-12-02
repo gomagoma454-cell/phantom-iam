@@ -82,15 +82,15 @@ t('all required control ids exist in index.html', function () {
 });
 
 t('initial render: score, delta, compliance, choke badge', function () {
-  assert.strictEqual(ids.score.textContent, '97');
-  assert.strictEqual(ids.delta.textContent, '97 -> 97 (0 pts)');
+  assert.strictEqual(ids.score.textContent, '82');
+  assert.strictEqual(ids.delta.textContent, '82 -> 82 (0 pts)');
   assert.ok(ids.compliance.children.length > 1);
   assert.ok(/CRITICAL CHOKE POINT/.test(ids.graph.textContent));
   assert.ok(ids.paths.children.length > 0);
 });
 
 t('every preset loads and renders', function () {
-  var expect = { s3rds: 97, passrole: 91, hardened: 0, azure: 79, eks: 73 };
+  var expect = { s3rds: 82, passrole: 86, hardened: 0, azure: 86, eks: 82, cicd: 85, confused: 84, ransom: 88 };
   Object.keys(expect).forEach(function (k) {
     sel(k);
     assert.strictEqual(ids.score.textContent, String(expect[k]), k);
@@ -108,11 +108,11 @@ t('path click highlights, shows detail, S severs and updates delta and complianc
   var before = ids.compliance.children[0].textContent;
   key('s');
   var d = ids.delta.textContent;
-  assert.ok(/^97 -> \d+ \(-\d+ pts\)$/.test(d), d);
+  assert.ok(/^82 -> \d+ \(-\d+ pts\)$/.test(d), d);
   assert.ok(ids.delta.className.indexOf('down') >= 0);
-  assert.notStrictEqual(ids.compliance.children[0].textContent, before);
+  assert.ok(ids.compliance.children.length > 1, 'compliance still rendered (shared control kinds stay GAP on other paths)');
   key('s');
-  assert.strictEqual(ids.delta.textContent, '97 -> 97 (0 pts)');
+  assert.strictEqual(ids.delta.textContent, '82 -> 82 (0 pts)');
   key('r');
   assert.strictEqual(ids.pathdetail.textContent, 'Click an attack path to highlight it.');
 });
@@ -125,7 +125,7 @@ t('click path twice deselects', function () {
 
 t('sever all drives score to 0 and compliance to remediated', function () {
   ids.severall.click();
-  assert.ok(/-97 pts/.test(ids.delta.textContent), ids.delta.textContent);
+  assert.ok(/-82 pts/.test(ids.delta.textContent), ids.delta.textContent);
   assert.ok(/^0 GAP/.test(ids.compliance.children[0].textContent));
   ids.restore.click();
   assert.ok(/^\d+ GAP/.test(ids.compliance.children[0].textContent) && !/^0 GAP/.test(ids.compliance.children[0].textContent));
@@ -256,7 +256,7 @@ t('pointer capture only after movement threshold', function () {
 t('shortcuts ignored while typing in textarea', function () {
   ids.severall.click();
   key('r', ids.json);
-  assert.ok(/-97 pts/.test(ids.delta.textContent) || /-\d+ pts/.test(ids.delta.textContent));
+  assert.ok(/-82 pts/.test(ids.delta.textContent) || /-\d+ pts/.test(ids.delta.textContent));
   key('r');
   assert.strictEqual(ids.delta.textContent.split('(')[1], '0 pts)');
 });
@@ -332,6 +332,73 @@ t('partial severing shows progress; custom JSON falls back to generic story', fu
   ids.analyze.click();
   assert.ok(/custom architecture/.test(ids['case-title'].textContent));
   assert.ok(/custom-bucket|Internet/.test(ids['story-analogy'].textContent + ids['story-steps'].textContent));
+  sel('s3rds');
+});
+
+
+t('zone swimlanes render behind nodes with zone and subnet labels', function () {
+  sel('s3rds');
+  var vp = ids.graph.children[0];
+  var lanes = vp.children.filter(function (c) { return /^lane /.test(c.className); });
+  assert.ok(lanes.length >= 4 && lanes.length <= 5, 'lanes ' + lanes.length);
+  var firstNode = vp.children.findIndex(function (c) { return /^node/.test(c.className); });
+  var lastLane = vp.children.map(function (c) { return /^lane /.test(c.className); }).lastIndexOf(true);
+  assert.ok(lastLane < firstNode, 'lanes are drawn before nodes');
+  var txt = ids.graph.textContent;
+  ['DMZ / Public Subnet', 'Private App Subnet', 'IAM & Secrets Control Plane', 'Restricted Data Vault', 'Public Edge / DMZ', 'Crown Jewels'].forEach(function (l) { assert.ok(txt.indexOf(l) >= 0, l); });
+  assert.ok(vp.children.some(function (c) { return /\bdecoy\b/.test(c.className); }), 'decoy nodes are styled');
+  assert.ok(/waf-protected-api/.test(txt) && /isolated-audit-logs/.test(txt));
+});
+
+t('hover tooltip shows service, zone, blast radius and difficulty, and hides on leave', function () {
+  sel('s3rds');
+  var tip = ids['node-tip'];
+  assert.ok(tip, 'tooltip element exists');
+  var nodes = ids.graph.children[0].children.filter(function (c) { return /^node/.test(c.className); });
+  var db = nodes.filter(function (c) { return /prod-customers-db/.test(c.textContent); })[0];
+  assert.ok(db);
+  db.fire('mouseenter', { clientX: 100, clientY: 80 });
+  assert.strictEqual(tip.style.display, 'block');
+  var tx = tip.textContent;
+  ['prod-customers-db', 'RDS', 'Crown Jewels', 'Restricted Data Vault', 'Blast radius', '0 downstream nodes', 'Exploit difficulty', 'CROWN JEWEL'].forEach(function (w) { assert.ok(tx.indexOf(w) >= 0, w + ' in ' + tx); });
+  db.fire('mousemove', { clientX: 400, clientY: 200 });
+  assert.strictEqual(tip.style.left, '414px');
+  var web = nodes.filter(function (c) { return /web-server/.test(c.textContent); })[0];
+  web.fire('mouseenter', { clientX: 10, clientY: 10 });
+  assert.ok(/EC2/.test(tip.textContent) && /Private App Subnet/.test(tip.textContent) && /Moderate/.test(tip.textContent));
+  web.fire('mouseleave', {});
+  assert.strictEqual(tip.style.display, 'none');
+  var waf = nodes.filter(function (c) { return /waf-protected-api/.test(c.textContent); })[0];
+  waf.fire('mouseenter', { clientX: 10, clientY: 10 });
+  assert.ok(/Hardened/.test(tip.textContent) && /HARDENED/.test(tip.textContent));
+  waf.fire('mouseleave', {});
+  sel('s3rds');
+  assert.strictEqual(tip.style.display, 'none', 'redraw hides the tooltip');
+});
+
+t('Fit Graph frames the topology and recovers from zoom and pan', function () {
+  assert.ok(htmlIds.indexOf('fit') >= 0 && /Fit Graph/.test(html));
+  sel('eks');
+  assert.ok(/scale\(1\)/.test(ids.graph.children[0].attrs.transform), 'loads framed');
+  ids.zin.click(); ids.zin.click();
+  assert.ok(/scale\(1\.5625\)/.test(ids.graph.children[0].attrs.transform));
+  ids.fit.click();
+  assert.ok(/scale\(1\)/.test(ids.graph.children[0].attrs.transform), ids.graph.children[0].attrs.transform);
+  ids.zout.click(); ids.zout.click(); ids.zout.click();
+  ids.fit.click();
+  assert.ok(/translate\(0,0\) scale\(1\)/.test(ids.graph.children[0].attrs.transform), ids.graph.children[0].attrs.transform);
+  sel('s3rds');
+});
+
+t('dense presets render 10-13 nodes and sever all drives each to 0', function () {
+  Object.keys(api.PRESETS).forEach(function (k) {
+    sel(k);
+    var n = ids.graph.children[0].children.filter(function (c) { return /^node/.test(c.className); }).length;
+    assert.ok(n >= 10 && n <= 13, k + ' ' + n);
+    ids.severall.click();
+    assert.strictEqual(ids.score.textContent, '0', k);
+    ids.restore.click();
+  });
   sel('s3rds');
 });
 

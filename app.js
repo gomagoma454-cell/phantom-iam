@@ -4,28 +4,60 @@
 
   var TYPE_LABEL = { internet: 'Internet Entry', s3: 'S3 Bucket', ec2: 'EC2', lambda: 'Lambda', role: 'IAM Role', rds: 'RDS', alb: 'Load Balancer',
     'azure-blob': 'Azure Blob Container', 'azure-vm': 'Azure VM', 'azure-identity': 'Managed Identity', keyvault: 'Key Vault',
-    'k8s-ingress': 'K8s Ingress', 'k8s-pod': 'K8s Pod', 'k8s-sa': 'K8s ServiceAccount' };
+    'k8s-ingress': 'K8s Ingress', 'k8s-pod': 'K8s Pod', 'k8s-sa': 'K8s ServiceAccount', kms: 'KMS Key' };
+
+  /* ---------- network zones (swimlanes) ---------- */
+  var ZONE_ORDER = ['edge', 'compute', 'identity', 'data', 'crown'];
+  var ZONES = {
+    edge: { key: 'edge', name: 'Public Edge / DMZ', subnet: 'DMZ / Public Subnet', color: '#ff6b8a' },
+    compute: { key: 'compute', name: 'Compute & Containers', subnet: 'Private App Subnet', color: '#a855f7' },
+    identity: { key: 'identity', name: 'Identity & Secrets', subnet: 'IAM & Secrets Control Plane', color: '#5aa9ff' },
+    data: { key: 'data', name: 'Internal Data Plane', subnet: 'Internal Data Subnet', color: '#2bff9e' },
+    crown: { key: 'crown', name: 'Crown Jewels', subnet: 'Restricted Data Vault', color: '#ffb020' }
+  };
+  var TYPE_ICON = { internet: '\uD83C\uDF10', s3: '\uD83E\uDEA3', ec2: '\uD83D\uDDA5', lambda: '\u03BB', role: '\uD83C\uDFAB', rds: '\uD83D\uDDC4', alb: '\u2696',
+    'azure-blob': '\uD83E\uDEA3', 'azure-vm': '\uD83D\uDDA5', 'azure-identity': '\uD83C\uDFAB', keyvault: '\uD83D\uDD10',
+    'k8s-ingress': '\u2696', 'k8s-pod': '\uD83D\uDCE6', 'k8s-sa': '\uD83C\uDFAB', kms: '\uD83D\uDD11' };
 
   /* ---------- presets ---------- */
+  /* Each preset models a dense multi-zone topology (zones: edge, compute, identity, data, crown).
+     Nodes flagged decoy:true are hardened dead ends that no attack path may touch.
+     breach holds the real-world case study numbers used by the live damage counter. */
+  var AVG_COST = 'Illustrative estimate based on the industry average data breach cost of about $4.45M (IBM Cost of a Data Breach 2023).';
   var PRESETS = {
     s3rds: {
       title: 'Exposed S3 to RDS Crown Jewels',
+      breach: { records: 296000, costM: 4.45, recordsBasis: 'Toyota T-Connect: about 296,000 customer records potentially exposed.', costBasis: AVG_COST },
       data: {
         name: 'Exposed S3 to RDS Crown Jewels',
         nodes: [
-          { id: 'backups', type: 's3', label: 'acme-backups', arn: 'arn:aws:s3:::acme-backups', publicRead: true, contains: ['app-role'] },
-          { id: 'web', type: 'ec2', label: 'web-server', sg: 'sg-web', role: 'app-role' },
-          { id: 'app-role', type: 'role', label: 'app-role', arn: 'arn:aws:iam::111122223333:role/app-role' },
-          { id: 'proddb', type: 'rds', label: 'prod-customers-db', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*', sg: 'sg-db', crownJewel: true }
+          { id: 'backups', type: 's3', label: 'acme-backups', zone: 'edge', arn: 'arn:aws:s3:::acme-backups', publicRead: true, contains: ['app-role'] },
+          { id: 'web', type: 'ec2', label: 'web-server', zone: 'compute', sg: 'sg-web', role: 'app-role' },
+          { id: 'app-role', type: 'role', label: 'app-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/app-role' },
+          { id: 'proddb', type: 'rds', label: 'prod-customers-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*', sg: 'sg-db', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'reports', type: 's3', label: 'public-report-exports', zone: 'edge', arn: 'arn:aws:s3:::public-report-exports', publicRead: true, contains: ['billing-role'] },
+          { id: 'billing-role', type: 'role', label: 'billing-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/billing-role' },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'batch-fn', type: 'lambda', label: 'report-batch-fn', zone: 'compute', role: 'batch-role' },
+          { id: 'batch-role', type: 'role', label: 'batch-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/batch-role' },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
         ],
         securityGroups: [
           { id: 'sg-web', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
-          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-web' }] }
+          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-web' }] },
+          { id: 'sg-waf', ingress: [] }
         ],
         iamPolicies: [
           { role: 'app-role', statements: [
             { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*' },
             { Effect: 'Allow', Action: 's3:GetObject', Resource: 'arn:aws:s3:::acme-backups/*' }
+          ] },
+          { role: 'billing-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::stripe-billing-vault', 'arn:aws:s3:::stripe-billing-vault/*'] }
+          ] },
+          { role: 'batch-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::isolated-audit-logs', 'arn:aws:s3:::isolated-audit-logs/*'] }
           ] }
         ],
         links: [{ from: 'web', to: 'proddb', port: 5432 }]
@@ -33,21 +65,36 @@
     },
     passrole: {
       title: 'EC2 IAM PassRole Privilege Escalation',
+      breach: { records: 106000000, costM: 270, recordsBasis: 'Capital One 2019: about 106 million people affected.', costBasis: 'Capital One: $80M OCC fine plus a $190M class action settlement.' },
       data: {
         name: 'EC2 IAM PassRole Privilege Escalation',
         nodes: [
-          { id: 'bastion', type: 'ec2', label: 'dev-bastion', sg: 'sg-bastion', role: 'dev-role' },
-          { id: 'dev-role', type: 'role', label: 'dev-role', arn: 'arn:aws:iam::111122223333:role/dev-role' },
-          { id: 'admin-role', type: 'role', label: 'admin-role', privileged: true, arn: 'arn:aws:iam::111122223333:role/admin-role' },
-          { id: 'proddb', type: 'rds', label: 'prod-ledger-db', arn: 'arn:aws:rds:us-east-1:111122223333:db:prod-ledger', sg: 'sg-db', crownJewel: true }
+          { id: 'bastion', type: 'ec2', label: 'dev-bastion', zone: 'edge', sg: 'sg-bastion', role: 'dev-role' },
+          { id: 'dev-role', type: 'role', label: 'dev-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/dev-role' },
+          { id: 'admin-role', type: 'role', label: 'admin-role', zone: 'identity', privileged: true, arn: 'arn:aws:iam::111122223333:role/admin-role' },
+          { id: 'proddb', type: 'rds', label: 'prod-ledger-db', zone: 'crown', arn: 'arn:aws:rds:us-east-1:111122223333:db:prod-ledger', sg: 'sg-db', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'app-server', type: 'ec2', label: 'app-server', zone: 'compute', sg: 'sg-app', role: 'app-role' },
+          { id: 'app-role', type: 'role', label: 'app-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/app-role' },
+          { id: 'forensics', type: 'ec2', label: 'isolated-forensics', zone: 'compute', sg: 'sg-iso', decoy: true },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'replica', type: 'rds', label: 'ledger-replica', zone: 'data', arn: 'arn:aws:rds:us-east-1:111122223333:db:ledger-replica', sg: 'sg-replica' }
         ],
         securityGroups: [
           { id: 'sg-bastion', ingress: [{ port: 22, cidr: '0.0.0.0/0' }] },
-          { id: 'sg-db', ingress: [{ port: 5432, cidr: '10.0.0.0/16' }] }
+          { id: 'sg-app', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-db', ingress: [{ port: 5432, cidr: '10.0.0.0/16' }] },
+          { id: 'sg-replica', ingress: [{ port: 5432, cidr: '10.0.0.0/16' }] },
+          { id: 'sg-waf', ingress: [] },
+          { id: 'sg-iso', ingress: [] }
         ],
         iamPolicies: [
           { role: 'dev-role', statements: [
             { Effect: 'Allow', Action: ['iam:PassRole', 'ec2:RunInstances'], Resource: '*' }
+          ] },
+          { role: 'app-role', statements: [
+            { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/admin-role' }
           ] },
           { role: 'admin-role', statements: [
             { Effect: 'Allow', Action: '*', Resource: '*' }
@@ -58,89 +105,141 @@
     },
     hardened: {
       title: 'Hardened Zero-Trust VPC',
+      breach: { records: 0, costM: 0, recordsBasis: 'Reference design: no breach, nothing exposed.', costBasis: 'Reference design: no loss.' },
       data: {
         name: 'Hardened Zero-Trust VPC',
         nodes: [
-          { id: 'alb', type: 'alb', label: 'edge-alb (WAF)', sg: 'sg-alb' },
-          { id: 'app', type: 'ec2', label: 'app-server', sg: 'sg-app', role: 'app-role' },
-          { id: 'app-role', type: 'role', label: 'app-role', arn: 'arn:aws:iam::111122223333:role/app-role' },
-          { id: 'admin-role', type: 'role', label: 'admin-role', privileged: true, arn: 'arn:aws:iam::111122223333:role/admin-role' },
-          { id: 'logs', type: 's3', label: 'private-logs', arn: 'arn:aws:s3:::acme-logs', publicRead: false },
-          { id: 'proddb', type: 'rds', label: 'prod-customers-db', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/app', sg: 'sg-db', crownJewel: true }
+          { id: 'alb', type: 'alb', label: 'edge-alb (WAF)', zone: 'edge', sg: 'sg-alb' },
+          { id: 'app', type: 'ec2', label: 'app-server', zone: 'compute', sg: 'sg-app', role: 'app-role' },
+          { id: 'app-role', type: 'role', label: 'app-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/app-role' },
+          { id: 'admin-role', type: 'role', label: 'admin-role', zone: 'identity', privileged: true, arn: 'arn:aws:iam::111122223333:role/admin-role' },
+          { id: 'logs', type: 's3', label: 'private-logs', zone: 'data', arn: 'arn:aws:s3:::acme-logs', publicRead: false },
+          { id: 'proddb', type: 'rds', label: 'prod-customers-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/app', sg: 'sg-db', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'worker', type: 'ec2', label: 'queue-worker', zone: 'compute', sg: 'sg-worker', role: 'worker-role' },
+          { id: 'worker-role', type: 'role', label: 'worker-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/worker-role' },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
         ],
         securityGroups: [
           { id: 'sg-alb', ingress: [] },
+          { id: 'sg-waf', ingress: [] },
           { id: 'sg-app', ingress: [{ port: 8080, source: 'sg-alb' }] },
+          { id: 'sg-worker', ingress: [{ port: 9000, source: 'sg-app' }] },
           { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-app' }] }
         ],
         iamPolicies: [
           { role: 'app-role', statements: [
             { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/app' },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' },
             { Effect: 'Deny', Action: 'iam:PassRole', Resource: '*' }
+          ] },
+          { role: 'worker-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::stripe-billing-vault', 'arn:aws:s3:::stripe-billing-vault/*'] }
           ] },
           { role: 'admin-role', statements: [{ Effect: 'Allow', Action: '*', Resource: '*' }] }
         ],
-        links: [{ from: 'alb', to: 'app', port: 8080 }, { from: 'app', to: 'proddb', port: 5432 }]
+        links: [{ from: 'alb', to: 'app', port: 8080 }, { from: 'app', to: 'proddb', port: 5432 }, { from: 'app', to: 'worker', port: 9000 }]
       }
     },
     azure: {
       title: 'Azure Blob to Key Vault Escalation',
+      breach: { records: 30000, costM: 4.45, recordsBasis: 'Microsoft AI research exposure: more than 30,000 internal Teams messages among 38TB.', costBasis: AVG_COST },
       data: {
         name: 'Azure Blob to Key Vault Escalation',
         provider: 'azure',
         nodes: [
-          { id: 'blob', type: 'azure-blob', label: 'public-blob-container', provider: 'azure', publicAccess: 'blob', contains: ['vm'] },
-          { id: 'vm', type: 'azure-vm', label: 'vm-managed-identity', provider: 'azure', identity: 'mi' },
-          { id: 'mi', type: 'azure-identity', label: 'app-managed-identity', provider: 'azure' },
-          { id: 'kv', type: 'keyvault', label: 'prod-kv-secrets', provider: 'azure', arn: '/subscriptions/0000/resourceGroups/prod/providers/Microsoft.KeyVault/vaults/prod-kv-secrets', crownJewel: true }
+          { id: 'blob', type: 'azure-blob', label: 'public-blob-container', zone: 'edge', provider: 'azure', publicAccess: 'blob', contains: ['vm'] },
+          { id: 'vm', type: 'azure-vm', label: 'vm-managed-identity', zone: 'compute', provider: 'azure', identity: 'mi' },
+          { id: 'mi', type: 'azure-identity', label: 'app-managed-identity', zone: 'identity', provider: 'azure' },
+          { id: 'kv', type: 'keyvault', label: 'prod-kv-secrets', zone: 'crown', provider: 'azure', arn: '/subscriptions/0000/resourceGroups/prod/providers/Microsoft.KeyVault/vaults/prod-kv-secrets', crownJewel: true },
+          { id: 'waf-api', type: 'azure-vm', label: 'waf-protected-api', zone: 'edge', provider: 'azure', decoy: true },
+          { id: 'static', type: 'azure-blob', label: 'static-site-assets', zone: 'edge', provider: 'azure', publicAccess: 'container', contains: ['runbook'] },
+          { id: 'runbook', type: 'azure-vm', label: 'runbook-worker-vm', zone: 'compute', provider: 'azure', identity: 'mi2' },
+          { id: 'mi2', type: 'azure-identity', label: 'automation-identity', zone: 'identity', provider: 'azure' },
+          { id: 'kms', type: 'keyvault', label: 'kms-master-keys', zone: 'crown', provider: 'azure', arn: '/subscriptions/0000/resourceGroups/prod/providers/Microsoft.KeyVault/vaults/kms-master-keys', crownJewel: true },
+          { id: 'stripe', type: 'keyvault', label: 'stripe-billing-vault', zone: 'crown', provider: 'azure', arn: '/subscriptions/0000/resourceGroups/prod/providers/Microsoft.KeyVault/vaults/stripe-billing-vault', crownJewel: true },
+          { id: 'audit', type: 'azure-blob', label: 'isolated-audit-logs', zone: 'data', provider: 'azure', publicAccess: 'None', decoy: true }
         ],
         securityGroups: [],
         iamPolicies: [],
         roleAssignments: [
-          { principal: 'mi', role: 'Contributor', scope: 'kv' }
+          { principal: 'mi', role: 'Contributor', scope: 'kv' },
+          { principal: 'mi', role: 'Key Vault Secrets User', scope: 'stripe' },
+          { principal: 'mi2', role: 'Key Vault Secrets User', scope: 'kms' }
         ],
         links: []
       }
     },
     eks: {
       title: 'Kubernetes EKS Pod Escape to AWS Admin',
+      breach: { records: 10000, costM: 4.45, recordsBasis: 'Illustrative: Tesla cluster credentials reached an S3 bucket; no record count was published.', costBasis: AVG_COST },
       data: {
         name: 'Kubernetes EKS Pod Escape to AWS Admin',
         provider: 'k8s',
         nodes: [
-          { id: 'ingress', type: 'k8s-ingress', label: 'ingress-nginx', provider: 'k8s', sg: 'sg-ingress' },
-          { id: 'pod', type: 'k8s-pod', label: 'compromised-pod', provider: 'k8s', sg: 'sg-pod', serviceAccount: 'sa' },
-          { id: 'sa', type: 'k8s-sa', label: 'irsa-serviceaccount', provider: 'k8s', arn: 'arn:aws:iam::111122223333:role/eks-irsa-role' },
-          { id: 'org-admin', type: 'role', label: 'OrganizationAdmin', provider: 'aws', privileged: true, crownJewel: true, arn: 'arn:aws:iam::111122223333:role/OrganizationAdmin' }
+          { id: 'ingress', type: 'k8s-ingress', label: 'ingress-nginx', zone: 'edge', provider: 'k8s', sg: 'sg-ingress' },
+          { id: 'pod', type: 'k8s-pod', label: 'compromised-pod', zone: 'compute', provider: 'k8s', sg: 'sg-pod', serviceAccount: 'sa' },
+          { id: 'sa', type: 'k8s-sa', label: 'irsa-serviceaccount', zone: 'identity', provider: 'k8s', arn: 'arn:aws:iam::111122223333:role/eks-irsa-role' },
+          { id: 'org-admin', type: 'role', label: 'OrganizationAdmin', zone: 'crown', provider: 'aws', privileged: true, crownJewel: true, arn: 'arn:aws:iam::111122223333:role/OrganizationAdmin' },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'metrics-pod', type: 'k8s-pod', label: 'metrics-pod', zone: 'compute', provider: 'k8s', sg: 'sg-metrics', serviceAccount: 'sa2' },
+          { id: 'sa2', type: 'k8s-sa', label: 'metrics-serviceaccount', zone: 'identity', provider: 'k8s', arn: 'arn:aws:iam::111122223333:role/eks-metrics-role' },
+          { id: 'restricted-pod', type: 'k8s-pod', label: 'restricted-pod', zone: 'compute', provider: 'k8s', sg: 'sg-restricted', decoy: true },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
         ],
         securityGroups: [
           { id: 'sg-ingress', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
-          { id: 'sg-pod', ingress: [{ port: 8080, source: 'sg-ingress' }] }
+          { id: 'sg-pod', ingress: [{ port: 8080, source: 'sg-ingress' }] },
+          { id: 'sg-metrics', ingress: [{ port: 8080, source: 'sg-ingress' }] },
+          { id: 'sg-restricted', ingress: [] },
+          { id: 'sg-waf', ingress: [] }
         ],
         iamPolicies: [
           { role: 'sa', statements: [
             { Effect: 'Allow', Action: 'iam:AttachRolePolicy', Resource: 'arn:aws:iam::111122223333:role/OrganizationAdmin' }
+          ] },
+          { role: 'sa2', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::stripe-billing-vault', 'arn:aws:s3:::stripe-billing-vault/*'] },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' }
           ] }
         ],
-        links: [{ from: 'ingress', to: 'pod', port: 8080 }]
+        links: [{ from: 'ingress', to: 'pod', port: 8080 }, { from: 'ingress', to: 'metrics-pod', port: 8080 }]
       }
     },
     cicd: {
       title: 'CI/CD Supply Chain Secret Leak to Production Deploy',
+      breach: { records: 29000, costM: 4.45, recordsBasis: 'Codecov: about 29,000 customers potentially affected.', costBasis: AVG_COST },
       data: {
         name: 'CI/CD Supply Chain Secret Leak to Production Deploy',
         nodes: [
-          { id: 'artifacts', type: 's3', label: 'ci-build-artifacts', arn: 'arn:aws:s3:::ci-build-artifacts', publicRead: true, contains: ['ci-role'] },
-          { id: 'runner', type: 'ec2', label: 'ci-runner', sg: 'sg-runner', role: 'ci-role' },
-          { id: 'ci-role', type: 'role', label: 'ci-deploy-role', arn: 'arn:aws:iam::111122223333:role/ci-deploy-role' },
-          { id: 'prod-deployer', type: 'role', label: 'prod-deployer', privileged: true, crownJewel: true, arn: 'arn:aws:iam::111122223333:role/prod-deployer' }
+          { id: 'artifacts', type: 's3', label: 'ci-build-artifacts', zone: 'edge', arn: 'arn:aws:s3:::ci-build-artifacts', publicRead: true, contains: ['ci-role'] },
+          { id: 'runner', type: 'ec2', label: 'ci-runner', zone: 'compute', sg: 'sg-runner', role: 'ci-role' },
+          { id: 'ci-role', type: 'role', label: 'ci-deploy-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/ci-deploy-role' },
+          { id: 'prod-deployer', type: 'role', label: 'prod-deployer', zone: 'crown', privileged: true, crownJewel: true, arn: 'arn:aws:iam::111122223333:role/prod-deployer' },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'mirror', type: 's3', label: 'package-mirror', zone: 'edge', arn: 'arn:aws:s3:::package-mirror', publicRead: true, contains: ['release-role'] },
+          { id: 'release-role', type: 'role', label: 'release-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/release-role' },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'sandbox', type: 'lambda', label: 'preview-env-fn', zone: 'compute', sg: 'sg-sandbox', decoy: true },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
         ],
         securityGroups: [
-          { id: 'sg-runner', ingress: [{ port: 8080, cidr: '0.0.0.0/0' }] }
+          { id: 'sg-runner', ingress: [{ port: 8080, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-waf', ingress: [] },
+          { id: 'sg-sandbox', ingress: [] }
         ],
         iamPolicies: [
           { role: 'ci-role', statements: [
             { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/prod-deployer' }
+          ] },
+          { role: 'release-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::stripe-billing-vault', 'arn:aws:s3:::stripe-billing-vault/*'] },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' }
           ] }
         ],
         links: []
@@ -148,24 +247,43 @@
     },
     confused: {
       title: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
+      breach: { records: 100000, costM: 4.45, recordsBasis: 'Illustrative: Uber 2022 published no exact record count for the internal systems reached.', costBasis: AVG_COST },
       data: {
         name: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
         nodes: [
-          { id: 'vendor-app', type: 'ec2', label: 'vendor-integration-host', sg: 'sg-vendor', role: 'vendor-role' },
-          { id: 'vendor-role', type: 'role', label: 'vendor-access-role', arn: 'arn:aws:iam::444455556666:role/vendor-access-role' },
-          { id: 'admin-role', type: 'role', label: 'prod-admin-role', privileged: true, arn: 'arn:aws:iam::111122223333:role/prod-admin-role' },
-          { id: 'ledger', type: 'rds', label: 'internal-ledger-db', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-LEDGER/*', sg: 'sg-ledger', crownJewel: true }
+          { id: 'vendor-app', type: 'ec2', label: 'vendor-integration-host', zone: 'edge', sg: 'sg-vendor', role: 'vendor-role' },
+          { id: 'vendor-role', type: 'role', label: 'vendor-access-role', zone: 'identity', arn: 'arn:aws:iam::444455556666:role/vendor-access-role' },
+          { id: 'admin-role', type: 'role', label: 'prod-admin-role', zone: 'identity', privileged: true, arn: 'arn:aws:iam::111122223333:role/prod-admin-role' },
+          { id: 'ledger', type: 'rds', label: 'internal-ledger-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-LEDGER/*', sg: 'sg-ledger', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'partner-api', type: 'ec2', label: 'partner-api-host', zone: 'edge', sg: 'sg-partner', role: 'partner-role' },
+          { id: 'partner-role', type: 'role', label: 'partner-access-role', zone: 'identity', arn: 'arn:aws:iam::777788889999:role/partner-access-role' },
+          { id: 'finance-role', type: 'role', label: 'finance-reader-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/finance-reader-role' },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'report-worker', type: 'ec2', label: 'internal-report-host', zone: 'compute', sg: 'sg-report' },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
         ],
         securityGroups: [
           { id: 'sg-vendor', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
-          { id: 'sg-ledger', ingress: [{ port: 5432, source: 'sg-internal' }] }
+          { id: 'sg-partner', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-ledger', ingress: [{ port: 5432, source: 'sg-internal' }] },
+          { id: 'sg-report', ingress: [] },
+          { id: 'sg-waf', ingress: [] }
         ],
         iamPolicies: [
           { role: 'vendor-role', statements: [
             { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/prod-admin-role' }
           ] },
           { role: 'admin-role', statements: [
-            { Effect: 'Allow', Action: 'rds-db:connect', Resource: '*' }
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: '*' },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' }
+          ] },
+          { role: 'partner-role', statements: [
+            { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/finance-reader-role' }
+          ] },
+          { role: 'finance-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::stripe-billing-vault', 'arn:aws:s3:::stripe-billing-vault/*'] }
           ] }
         ],
         links: []
@@ -173,20 +291,35 @@
     },
     ransom: {
       title: 'Public Cloud Snapshot & Backup Ransomware Extortion',
+      breach: { records: 250000, costM: 4.45, recordsBasis: 'Illustrative: Code Spaces published no record count; it lost customer data and backups.', costBasis: AVG_COST },
       data: {
         name: 'Public Cloud Snapshot & Backup Ransomware Extortion',
         nodes: [
-          { id: 'ops-config', type: 's3', label: 'ops-config-share', arn: 'arn:aws:s3:::ops-config-share', publicRead: true, contains: ['ops-admin'] },
-          { id: 'ops-admin', type: 'role', label: 'ops-console-admin', arn: 'arn:aws:iam::111122223333:role/ops-console-admin' },
-          { id: 'backups', type: 's3', label: 'backup-vault', arn: 'arn:aws:s3:::backup-vault', crownJewel: true, dataClass: 'Backups and snapshots' },
-          { id: 'proddb', type: 'rds', label: 'prod-customer-db', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*', sg: 'sg-db', crownJewel: true }
+          { id: 'ops-config', type: 's3', label: 'ops-config-share', zone: 'edge', arn: 'arn:aws:s3:::ops-config-share', publicRead: true, contains: ['ops-admin'] },
+          { id: 'ops-admin', type: 'role', label: 'ops-console-admin', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/ops-console-admin' },
+          { id: 'backups', type: 's3', label: 'backup-vault', zone: 'crown', arn: 'arn:aws:s3:::backup-vault', crownJewel: true, dataClass: 'Backups and snapshots' },
+          { id: 'proddb', type: 'rds', label: 'prod-customer-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*', sg: 'sg-db', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'console-host', type: 'ec2', label: 'legacy-console-host', zone: 'compute', sg: 'sg-console', role: 'snapshot-role' },
+          { id: 'snapshot-role', type: 'role', label: 'snapshot-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/snapshot-role' },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'dr', type: 'rds', label: 'dr-replica-db', zone: 'data', arn: 'arn:aws:rds:us-east-1:111122223333:db:dr-replica', sg: 'sg-dr', decoy: true },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
         ],
         securityGroups: [
-          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-app' }] }
+          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-app' }] },
+          { id: 'sg-console', ingress: [{ port: 3389, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-dr', ingress: [] },
+          { id: 'sg-waf', ingress: [] }
         ],
         iamPolicies: [
           { role: 'ops-admin', statements: [
-            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::backup-vault', 'arn:aws:s3:::backup-vault/*'] },
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::backup-vault', 'arn:aws:s3:::backup-vault/*', 'arn:aws:s3:::stripe-billing-vault', 'arn:aws:s3:::stripe-billing-vault/*'] },
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*' }
+          ] },
+          { role: 'snapshot-role', statements: [
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' },
             { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*' }
           ] }
         ],
@@ -250,6 +383,7 @@
       if (ids[n.id]) return 'Duplicate node id "' + n.id + '".';
       ids[n.id] = true;
       if (!n.type) return 'nodes[' + i + '] needs a "type".';
+      if (n.zone !== undefined && !ZONES[n.zone]) return 'nodes[' + i + '] has unknown zone "' + n.zone + '". Use one of: ' + ZONE_ORDER.join(', ') + '.';
     }
     var lists = ['securityGroups', 'iamPolicies', 'links', 'roleAssignments'];
     for (var k = 0; k < lists.length; k++) {
@@ -326,6 +460,8 @@
           add(r.id, t.id, 'iam-data', wildcardUse(pol, r.id, 'rds-db:connect', t) ? 'rds-db:connect (wildcard)' : 'rds-db:connect', wildcardUse(pol, r.id, 'rds-db:connect', t) ? 22 : 16);
         } else if (t.type === 's3' && iamAllows(pol, r.id, 's3:GetObject', t)) {
           add(r.id, t.id, 'iam-data', 's3:GetObject', 14);
+        } else if (t.type === 'kms' && iamAllows(pol, r.id, 'kms:Decrypt', t)) {
+          add(r.id, t.id, 'iam-data', 'kms:Decrypt', 18);
         }
       });
     });
@@ -393,7 +529,9 @@
     var score = 0;
     graph.edges.forEach(function (e) { if (hot[e.id]) score += e.weight; });
     score += 15 * Object.keys(reached).length;
-    score = Math.min(100, score);
+    /* Soft knee: exact up to 60, then a smooth curve toward 100 so dense graphs never saturate and severing always lowers the score. */
+    if (score > 60) score = 60 + 40 * (1 - Math.exp(-(score - 60) / 120));
+    score = Math.min(100, Math.round(score));
     // exploitable edges before any severing, used to know which edges are "vulnerable"
     var base = findPaths(graph, {});
     var vuln = {};
@@ -426,7 +564,7 @@
   }
 
   /* ---------- path metadata ---------- */
-  var DATA_CLASS = { rds: 'Relational customer data', s3: 'Object storage data', keyvault: 'Secrets, keys and certificates', role: 'Administrative control plane', 'azure-blob': 'Object storage data' };
+  var DATA_CLASS = { rds: 'Relational customer data', s3: 'Object storage data', keyvault: 'Secrets, keys and certificates', kms: 'Encryption keys', role: 'Administrative control plane', 'azure-blob': 'Object storage data' };
 
   function describePath(path, graph) {
     var sum = 0, wildcard = false;
@@ -549,6 +687,8 @@
         return { Description: 'Least-privilege data access for ' + from.label, Policy: { Version: '2012-10-17', Statement: [
           to.type === 'rds'
             ? { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:REGION:ACCOUNT:dbuser:DB_RESOURCE_ID/readonly_app' }
+            : to.type === 'kms'
+            ? { Effect: 'Allow', Action: 'kms:Decrypt', Resource: to.arn || 'arn:aws:kms:REGION:ACCOUNT:key/KEY_ID', Condition: { StringEquals: { 'kms:ViaService': 's3.REGION.amazonaws.com' } } }
             : { Effect: 'Allow', Action: 's3:GetObject', Resource: (to.arn || 'arn:aws:s3:::bucket') + '/app-prefix/*' }] } };
       case 'network':
         return { Description: 'Allow ' + to.label + ' only from the exact upstream SG', SecurityGroup: edge.sgId,
@@ -666,7 +806,7 @@
     'assume-role': { svc: 'sts', name: 'sts:AssumeRole', mitre: 'T1078.004', cli: function (e, f, t) { return 'aws sts assume-role --role-arn ' + (t.arn || 'arn:aws:iam::ACCOUNT:role/' + t.label) + ' --role-session-name pentest'; } },
     'passrole': { svc: 'iam', name: 'iam:PassRole', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type t3.micro --iam-instance-profile Name=' + t.label; } },
     'attach-policy': { svc: 'iam', name: 'AttachRolePolicy', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws iam attach-role-policy --role-name ' + t.label + ' --policy-arn arn:aws:iam::aws:policy/AdministratorAccess'; } },
-    'iam-data': { name: null, mitre: 'T1530', cli: function (e, f, t) { return t.type === 's3' ? 'aws s3 sync s3://' + t.label + ' ./loot' : 'aws rds generate-db-auth-token --hostname ' + t.label + ' --port 5432 --username app'; } },
+    'iam-data': { name: null, mitre: 'T1530', cli: function (e, f, t) { return t.type === 's3' ? 'aws s3 sync s3://' + t.label + ' ./loot' : t.type === 'kms' ? 'aws kms decrypt --key-id ' + t.label + ' --ciphertext-blob fileb://data.enc' : 'aws rds generate-db-auth-token --hostname ' + t.label + ' --port 5432 --username app'; } },
     'open-sg': { name: 'ACCEPT', mitre: 'T1190', cli: function (e, f, t) { return 'nmap -Pn -p ' + (Number(e.port) || 443) + ' ' + t.label; } },
     'network': { name: 'ACCEPT', mitre: 'T1021', cli: function (e, f, t) { return 'nc -zv ' + t.label + ' ' + (Number(e.port) || 0); } },
     'irsa': { svc: 'sts', name: 'AssumeRoleWithWebIdentity', mitre: 'T1078.004', cli: function (e, f, t) { return 'kubectl exec ' + f.label + ' -- cat /var/run/secrets/eks.amazonaws.com/serviceaccount/token'; } },
@@ -792,26 +932,104 @@
   }
 
   /* ---------- layout ---------- */
-  function layout(graph, W, H) {
-    var level = { internet: 0 }, q = ['internet'];
-    while (q.length) {
-      var c = q.shift();
-      graph.edges.forEach(function (e) { if (e.from === c && level[e.to] === undefined) { level[e.to] = level[c] + 1; q.push(e.to); } });
-    }
-    var max = 0; for (var k in level) max = Math.max(max, level[k]);
-    graph.nodes.forEach(function (n) { if (level[n.id] === undefined) level[n.id] = max + 1; });
-    max = 0; for (var k2 in level) max = Math.max(max, level[k2]);
-    var cols = {};
-    graph.nodes.forEach(function (n) { (cols[level[n.id]] = cols[level[n.id]] || []).push(n); });
-    var pos = {};
-    for (var l = 0; l <= max; l++) {
-      var list = cols[l] || [];
-      list.forEach(function (n, i) {
-        pos[n.id] = { x: max ? 80 + (W - 160) * l / max : W / 2, y: (H * (i + 1)) / (list.length + 1) };
-      });
-    }
-    return pos;
+  function zoneOf(node) {
+    if (!node) return 'compute';
+    if (node.zone && ZONES[node.zone]) return node.zone;
+    if (node.id === 'internet' || node.type === 'internet') return 'edge';
+    if (node.crownJewel) return 'crown';
+    if (node.type === 'alb' || node.type === 'k8s-ingress' || (node.type === 's3' && node.publicRead) || (node.type === 'azure-blob' && node.publicAccess && node.publicAccess !== 'None')) return 'edge';
+    if (/^(role|azure-identity|k8s-sa|keyvault)$/.test(node.type)) return 'identity';
+    if (/^(rds|s3|azure-blob|kms)$/.test(node.type)) return 'data';
+    return 'compute';
   }
+
+  var NODE_W = 136, NODE_H = 44;
+
+  /* Zone columns left to right, nodes stacked inside their lane. Returns node positions and lane boxes. */
+  function arrange(graph, W, H) {
+    var present = ZONE_ORDER.filter(function (z) { return graph.nodes.some(function (n) { return zoneOf(n) === z; }); });
+    var margin = 10, gap = 10, top = 46, bottom = 16, n = present.length || 1;
+    var laneW = (W - 2 * margin - (n - 1) * gap) / n;
+    var nb = {};
+    graph.edges.forEach(function (e) { (nb[e.from] = nb[e.from] || []).push(e.to); (nb[e.to] = nb[e.to] || []).push(e.from); });
+    var pos = {}, lanes = [];
+    present.forEach(function (z, zi) {
+      var list = graph.nodes.filter(function (nd) { return zoneOf(nd) === z; });
+      var key = {};
+      list.forEach(function (nd, i) {
+        var ys = (nb[nd.id] || []).filter(function (id) { return pos[id]; }).map(function (id) { return pos[id].y; });
+        key[nd.id] = ys.length ? ys.reduce(function (a, c) { return a + c; }, 0) / ys.length : 1e6 + i;
+      });
+      var idx = {}; list.forEach(function (nd, i) { idx[nd.id] = i; });
+      list = list.slice().sort(function (p, q) { return key[p.id] - key[q.id] || idx[p.id] - idx[q.id]; });
+      var x0 = margin + zi * (laneW + gap), avail = H - top - bottom;
+      list.forEach(function (nd, i) { pos[nd.id] = { x: Math.round(x0 + laneW / 2), y: Math.round(top + avail * (i + 0.5) / list.length) }; });
+      lanes.push({ zone: z, name: ZONES[z].name, subnet: ZONES[z].subnet, color: ZONES[z].color, x: Math.round(x0), y: 8, w: Math.round(laneW), h: H - 16, count: list.length });
+    });
+    return { pos: pos, lanes: lanes };
+  }
+
+  function layout(graph, W, H) { return arrange(graph, W, H).pos; }
+  function zoneLanes(graph, W, H) { return arrange(graph, W, H).lanes; }
+
+  /* Bounding box of node boxes and lanes, padded. */
+  function graphBounds(pos, lanes) {
+    var b = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    Object.keys(pos).forEach(function (id) {
+      b.minX = Math.min(b.minX, pos[id].x - NODE_W / 2); b.maxX = Math.max(b.maxX, pos[id].x + NODE_W / 2);
+      b.minY = Math.min(b.minY, pos[id].y - NODE_H / 2); b.maxY = Math.max(b.maxY, pos[id].y + NODE_H / 2);
+    });
+    (lanes || []).forEach(function (l) {
+      b.minX = Math.min(b.minX, l.x); b.maxX = Math.max(b.maxX, l.x + l.w);
+      b.minY = Math.min(b.minY, l.y); b.maxY = Math.max(b.maxY, l.y + l.h);
+    });
+    if (b.minX === Infinity) return { minX: 0, minY: 0, maxX: 1, maxY: 1 };
+    return b;
+  }
+
+  /* Pure fit: view {x,y,k} that centers bounds inside W x H. Never zooms in past 1 or out past 0.3. */
+  function fitView(bounds, W, H, pad) {
+    pad = pad === undefined ? 6 : pad;
+    var bw = Math.max(1, bounds.maxX - bounds.minX), bh = Math.max(1, bounds.maxY - bounds.minY);
+    var k = Math.max(0.3, Math.min(1, (W - 2 * pad) / bw, (H - 2 * pad) / bh));
+    return { x: (W - bw * k) / 2 - bounds.minX * k, y: (H - bh * k) / 2 - bounds.minY * k, k: k };
+  }
+
+  /* Nodes reachable from nodeId over open (unsevered) edges, excluding itself. */
+  function downstreamCount(graph, nodeId, severed) {
+    severed = severed || {};
+    var adj = {}, seen = {}, q = [nodeId], count = 0;
+    graph.edges.forEach(function (e) { if (!severed[e.id]) (adj[e.from] = adj[e.from] || []).push(e.to); });
+    seen[nodeId] = true;
+    while (q.length) {
+      (adj[q.shift()] || []).forEach(function (t) { if (!seen[t]) { seen[t] = true; count++; q.push(t); } });
+    }
+    return count;
+  }
+
+  /* How hard it is to get into a node: driven by the cheapest open incoming edge from a reachable node. */
+  function exploitDifficulty(graph, nodeId, severed) {
+    severed = severed || {};
+    if (nodeId === 'internet') return 'N/A';
+    var adj = {}, reach = { internet: true }, q = ['internet'];
+    graph.edges.forEach(function (e) { if (!severed[e.id]) (adj[e.from] = adj[e.from] || []).push(e.to); });
+    while (q.length) { (adj[q.shift()] || []).forEach(function (t) { if (!reach[t]) { reach[t] = true; q.push(t); } }); }
+    if (!reach[nodeId]) return 'Hardened';
+    var best = Infinity;
+    graph.edges.forEach(function (e) { if (!severed[e.id] && e.to === nodeId && reach[e.from]) best = Math.min(best, e.weight); });
+    return best >= 20 ? 'Trivial' : best >= 16 ? 'Easy' : best >= 12 ? 'Moderate' : 'Hard';
+  }
+
+  /* Content of the hover tooltip card. */
+  function nodeInspector(graph, nodeId, severed) {
+    var n = graph.byId[nodeId];
+    if (!n) return null;
+    var z = ZONES[zoneOf(n)];
+    return { id: n.id, title: n.label, icon: TYPE_ICON[n.type] || '\u25A0', type: TYPE_LABEL[n.type] || n.type, zone: z.name, subnet: z.subnet,
+      downstream: downstreamCount(graph, n.id, severed), difficulty: exploitDifficulty(graph, n.id, severed), crownJewel: !!n.crownJewel, decoy: !!n.decoy };
+  }
+
+  function decoyNodes(graph) { return graph.nodes.filter(function (n) { return n.decoy; }).map(function (n) { return n.id; }); }
 
   /* ---------- real-world breach case studies (publicly reported facts only) ---------- */
   var CASE_STUDIES = {
@@ -887,7 +1105,7 @@
       analogy: 'Think of this like leaving a filing cabinet unlocked in a public lobby (the acme-backups S3 bucket). Inside that cabinet is a spare master keycard (app-role). Anyone walking past can grab that keycard and walk straight into the bank vault (prod-customers-db).',
       steps: ['A stranger on the Internet opens the unlocked cabinet (acme-backups is publicly readable).', 'They find the spare master keycard (app-role credentials stored in the bucket).', 'The keycard works at the vault door (app-role may connect to the database).', 'They walk out with every customer record (prod-customers-db).'],
       consequence: 'Customer database theft: every customer record could be copied and sold or used for extortion, followed by breach notification costs and regulatory scrutiny.',
-      oneClick: 'Sever the app-role to prod-customers-db edge by removing rds-db:connect from app-role. That vault door sits on 2 of 3 attack paths, so also turn on S3 Block Public Access on acme-backups. Then also close the open web-server security group.',
+      oneClick: 'Sever the app-role to prod-customers-db edge by removing rds-db:connect from app-role. That vault door sits on 2 of 4 attack paths, so also turn on S3 Block Public Access on acme-backups and public-report-exports. Then also close the open web-server security group.',
       oneClickEdge: 'app-role>proddb:iam-data',
       celebrate: 'The cabinet is locked. Strangers can no longer reach the keycard, so the vault stays shut.'
     },
@@ -919,15 +1137,15 @@
       analogy: 'Think of this like a reception desk (ingress-nginx) that lets any visitor through to a back office (compromised-pod). A drawer in that office holds a company badge (irsa-serviceaccount) that is allowed to rewrite the rules of who is an administrator, so the visitor promotes themselves to head of the organization (OrganizationAdmin).',
       steps: ['A stranger reaches the Kubernetes ingress from the Internet.', 'They take over a pod behind it (compromised-pod).', 'They read the service account token mounted in the pod.', 'The token may attach policies, so they grant themselves OrganizationAdmin.'],
       consequence: 'Full cloud account takeover and cryptojacking: an organization admin can create unlimited compute at your expense, read all data, and delete backups.',
-      oneClick: 'Sever the compromised-pod to irsa-serviceaccount edge by disabling the automounted token and tightening the IRSA trust.',
-      oneClickEdge: 'pod>sa:irsa',
+      oneClick: 'Sever the Internet to ingress-nginx edge by closing the public listener or putting authentication in front of it. That one door sits on all 3 attack paths. Then disable automounted tokens on compromised-pod and metrics-pod.',
+      oneClickEdge: 'internet>ingress:open-sg',
       celebrate: 'The badge is out of reach. The pod can no longer promote itself.'
     },
     cicd: {
       analogy: 'Think of this like a construction site where the build crew leaves a spare key to the delivery trucks (ci-deploy-role) in a skip bin at the curb (ci-build-artifacts, publicly readable). Anyone can take that key and drive the truck straight into the finished building (prod-deployer) to deliver whatever they like.',
       steps: ['A stranger reads the public build artifacts bucket (or pokes the open CI runner port).', 'They find the CI deploy credentials.', 'The CI role is trusted to assume the production deploy role.', 'They push their own code into production (prod-deployer).'],
       consequence: 'Supply chain compromise: attackers can ship malicious code to production, steal customer data, or reach every customer who trusts your software.',
-      oneClick: 'Sever the ci-deploy-role to prod-deployer edge by removing sts:AssumeRole on the production deploy role. That edge sits on both attack paths. Then block public access on ci-build-artifacts, close the runner port and rotate the CI credentials.',
+      oneClick: 'Sever the ci-deploy-role to prod-deployer edge by removing sts:AssumeRole on the production deploy role. That edge sits on 2 of 4 attack paths. Then block public access on ci-build-artifacts and package-mirror, close the runner port and rotate the CI credentials.',
       oneClickEdge: 'ci-role>prod-deployer:assume-role',
       celebrate: 'The skip bin is locked and the runner is closed. The CI key no longer leaves the site.'
     },
@@ -979,11 +1197,13 @@
     keyvault: 'A safe holding passwords and keys for other systems.',
     'k8s-ingress': 'A reception desk in front of your containers.',
     'k8s-pod': 'A small back office running one application. A takeover here exposes the badge inside.',
-    'k8s-sa': 'A badge stored for a pod, which can open cloud doors.'
+    'k8s-sa': 'A badge stored for a pod, which can open cloud doors.',
+    kms: 'The master key room: whoever holds these keys can unlock every locked box in the company.'
   };
 
   var api = { PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
-    chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
+    ZONES: ZONES, ZONE_ORDER: ZONE_ORDER, TYPE_ICON: TYPE_ICON, zoneOf: zoneOf, zoneLanes: zoneLanes, graphBounds: graphBounds, fitView: fitView, downstreamCount: downstreamCount,
+    exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -991,7 +1211,7 @@
   /* ---------- UI ---------- */
   var $ = function (id) { return document.getElementById(id); };
   var NS = 'http://www.w3.org/2000/svg';
-  var VW = 900, VH = 440;
+  var VW = 1000, VH = 560;
   var state = { storyKey: null, initialPaths: 0, graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
     speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {} };
   var sim = null;
@@ -1019,6 +1239,7 @@
     $('error').textContent = '';
     stopSim(true);
     state.graph = buildGraph(d); state.severed = {}; state.sel = null;
+    state.view = currentFit();
     var first = analyze(state.graph, {});
     state.initialScore = first.score; state.initialPaths = first.paths.length;
     state.storyKey = PRESETS[state.presetKey] && JSON.stringify(d) === JSON.stringify(PRESETS[state.presetKey].data) ? state.presetKey : null;
@@ -1221,7 +1442,7 @@
   }
 
   function bez(g, f) {
-    var u = 1 - f, mx = (g.p1.x + g.p2.x) / 2;
+    var u = 1 - f, mx = g.cx !== undefined ? g.cx : (g.p1.x + g.p2.x) / 2;
     return { x: u * u * u * g.p1.x + 3 * u * u * f * mx + 3 * u * f * f * mx + f * f * f * g.p2.x,
              y: u * u * u * g.p1.y + 3 * u * u * f * g.p1.y + 3 * u * f * f * g.p2.y + f * f * f * g.p2.y };
   }
@@ -1231,15 +1452,22 @@
     svg.setAttribute('viewBox', '0 0 ' + VW + ' ' + VH);
     svg.innerHTML = '';
     var vp = el('g', { id: 'viewport' }, svg);
-    var pos = layout(g, VW, VH);
+    var arr2 = arrange(g, VW, VH), pos = arr2.pos;
+    hideTip();
+    arr2.lanes.forEach(function (l) {
+      var lg = el('g', { 'class': 'lane lane-' + l.zone }, vp);
+      el('rect', { x: l.x, y: l.y, width: l.w, height: l.h, rx: 12, fill: l.color, 'fill-opacity': 0.06, stroke: l.color, 'stroke-opacity': 0.4, 'stroke-dasharray': '6 4' }, lg);
+      var ln = el('text', { x: l.x + 10, y: l.y + 18, 'class': 'lane-name', fill: l.color }, lg); ln.textContent = l.name;
+      var ls = el('text', { x: l.x + 10, y: l.y + 31, 'class': 'lane-subnet' }, lg); ls.textContent = l.subnet;
+    });
     var sp = selPathEdges(), spEdge = {}, spNode = {};
     if (sp) sp.forEach(function (e) { spEdge[e.id] = true; spNode[e.from] = true; spNode[e.to] = true; });
     var crit = {}; a.choke.nodes.forEach(function (n) { if (n.critical) crit[n.id] = true; });
     state.geom = {};
     g.edges.forEach(function (e) {
       var p1 = pos[e.from], p2 = pos[e.to];
-      var mx = (p1.x + p2.x) / 2;
-      state.geom[e.id] = { p1: p1, p2: p2 };
+      var mx = p1.x === p2.x ? p1.x + 78 : (p1.x + p2.x) / 2;
+      state.geom[e.id] = { p1: p1, p2: p2, cx: mx };
       var d = 'M' + p1.x + ',' + p1.y + ' C' + mx + ',' + p1.y + ' ' + mx + ',' + p2.y + ' ' + p2.x + ',' + p2.y;
       var sev = state.severed[e.id], hot = a.hot[e.id];
       var cls = 'edge ' + (sev ? 'severed' : hot ? 'haunted' : 'dim') + (state.sel && state.sel.type === 'edge' && state.sel.id === e.id ? ' sel' : '') +
@@ -1248,7 +1476,8 @@
       var hit = el('path', { d: d, 'class': 'hit' }, vp);
       hit.addEventListener('click', function () { select('edge', e.id); });
       path.addEventListener('click', function () { select('edge', e.id); });
-      var t = el('text', { x: mx, y: (p1.y + p2.y) / 2 - 6, 'class': 'elabel' + (sp && !spEdge[e.id] ? ' fade' : '') }, vp);
+      var showLbl = sev || hot || (state.sel && state.sel.type === 'edge' && state.sel.id === e.id);
+      var t = el('text', { x: p1.x === p2.x ? mx - 14 : mx, y: (p1.y + p2.y) / 2 - 6, 'class': 'elabel' + (showLbl ? ' on' : '') + (sp && !spEdge[e.id] ? ' fade' : '') }, vp);
       t.textContent = e.label;
     });
     var firstMatch = null;
@@ -1262,9 +1491,9 @@
       var fade = (sp && !spNode[n.id]) || (state.query && !m);
       var cls = 'node' + (isVuln && !allSev ? ' vuln' : '') + (allSev ? ' safe' : '') + (n.crownJewel ? ' crown' : '') +
         (state.sel && state.sel.type === 'node' && state.sel.id === n.id ? ' sel' : '') + (state.compromised[n.id] ? ' compromised' : '') +
-        (m ? ' match' : '') + (fade ? ' fade' : '');
+        (m ? ' match' : '') + (fade ? ' fade' : '') + (n.decoy ? ' decoy' : '');
       var grp = el('g', { 'class': cls, transform: 'translate(' + p.x + ',' + p.y + ')' }, vp);
-      el('rect', { x: -62, y: -22, width: 124, height: 44, rx: 8 }, grp);
+      el('rect', { x: -68, y: -22, width: 136, height: 44, rx: 8 }, grp);
       var t1 = el('text', { y: -3 }, grp); t1.textContent = (n.crownJewel ? '\u2605 ' : '') + n.label;
       var t2 = el('text', { y: 12, 'class': 't' }, grp); t2.textContent = TYPE_LABEL[n.type] || n.type;
       if (crit[n.id]) {
@@ -1273,10 +1502,63 @@
         var bt = el('text', { y: 3 }, bg); bt.textContent = 'CRITICAL CHOKE POINT';
       }
       grp.addEventListener('click', function () { select('node', n.id); });
+      grp.addEventListener('mouseenter', function (ev) { showTip(n.id, ev); });
+      grp.addEventListener('mousemove', function (ev) { moveTip(ev); });
+      grp.addEventListener('mouseleave', hideTip);
     });
     state.firstMatch = firstMatch ? pos[firstMatch.id] : null;
     if (sim) { sim.dot = el('circle', { r: 9, 'class': 'attacker', cx: sim.x || -50, cy: sim.y || -50 }, vp); }
     applyView(true);
+  }
+
+  /* ---------- node inspector tooltip and fit ---------- */
+  function hideTip() {
+    var tip = $('node-tip');
+    if (!tip) return;
+    tip.className = 'node-tip';
+    tip.style.display = 'none';
+  }
+
+  function moveTip(ev) {
+    var tip = $('node-tip'), box = $('graphbox');
+    if (!tip || !ev) return;
+    var r = (box && box.getBoundingClientRect && box.getBoundingClientRect()) || { left: 0, top: 0, width: VW };
+    var left = (ev.clientX || 0) - r.left + 14, top = (ev.clientY || 0) - r.top + 14;
+    if (left + 250 > (r.width || VW)) left = Math.max(4, (ev.clientX || 0) - r.left - 254);
+    tip.style.left = left + 'px'; tip.style.top = top + 'px';
+  }
+
+  function showTip(id, ev) {
+    var tip = $('node-tip');
+    if (!tip || !state.graph) return;
+    var info = nodeInspector(state.graph, id, state.severed);
+    if (!info) return;
+    tip.textContent = '';
+    var head = html('div', 'tip-head', null, tip);
+    html('span', 'tip-icon', info.icon, head);
+    html('span', 'tip-title', info.title, head);
+    if (info.crownJewel) html('span', 'tip-tag crown', 'CROWN JEWEL', head);
+    if (info.decoy) html('span', 'tip-tag decoy', 'HARDENED', head);
+    [['Service', info.type], ['Zone', info.zone], ['Subnet', info.subnet],
+      ['Blast radius', info.downstream + ' downstream node' + (info.downstream === 1 ? '' : 's')], ['Exploit difficulty', info.difficulty]].forEach(function (r) {
+      var row = html('div', 'tip-row', null, tip);
+      html('span', 'tip-k', r[0], row);
+      html('span', 'tip-v', r[1], row);
+    });
+    tip.className = 'node-tip show';
+    tip.style.display = 'block';
+    moveTip(ev);
+  }
+
+  function currentFit() {
+    var a2 = arrange(state.graph, VW, VH);
+    return fitView(graphBounds(a2.pos, a2.lanes), VW, VH);
+  }
+
+  function fitGraph() {
+    if (!state.graph) return;
+    state.view = currentFit();
+    applyView(false);
   }
 
   /* ---------- selection ---------- */
@@ -1373,7 +1655,7 @@
   function resetAll() {
     stopSim(true);
     state.severed = {}; state.sel = null; state.query = ''; $('search').value = '';
-    state.view = { x: 0, y: 0, k: 1 };
+    state.view = currentFit();
     refresh();
   }
 
@@ -1592,6 +1874,8 @@
     $('speed').addEventListener('click', function () { state.speed = state.speed === 1 ? 2 : 1; $('speed').textContent = state.speed + 'x'; });
     $('zin').addEventListener('click', function () { zoomBy(1.25); });
     $('zout').addEventListener('click', function () { zoomBy(0.8); });
+    $('fit').addEventListener('click', fitGraph);
+    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', fitGraph);
     $('zreset').addEventListener('click', function () { state.view = { x: 0, y: 0, k: 1 }; applyView(false); });
     $('search').addEventListener('input', function () { state.query = $('search').value.trim().toLowerCase(); draw(); centerOnMatch(); });
     $('exp-md').addEventListener('click', function () {

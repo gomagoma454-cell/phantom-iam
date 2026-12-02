@@ -20,6 +20,7 @@
       <button id="zin" class="btn" aria-label="Zoom in">+</button>
       <button id="zout" class="btn" aria-label="Zoom out">-</button>
       <button id="zreset" class="btn">Reset View</button>
+      <button id="fit" class="btn" title="Frame the whole topology">Fit Graph</button>
     </span>
     <input id="search" class="search" type="search" placeholder="Search nodes..." aria-label="Search nodes" autocomplete="off">
     <button id="exp-md" class="btn">Export Executive Report (.md)</button>
@@ -46,7 +47,10 @@
       <span><i class="dot choke"></i>Critical choke point</span>
       <span class="tip">Click an edge, node or attack path to inspect and sever.</span>
     </div>
-    <svg id="graph" role="img" aria-label="Attack path graph"></svg>
+    <div id="graphbox" class="graphbox">
+      <svg id="graph" role="img" aria-label="Attack path graph"></svg>
+      <div id="node-tip" class="node-tip" role="tooltip" style="display:none"></div>
+    </div>
     <div class="kbd-hint"><kbd>Space</kbd> simulate breach <kbd>S</kbd> sever selected path <kbd>R</kbd> reset <kbd>Esc</kbd> clear search <kbd>Wheel</kbd> zoom <kbd>Drag</kbd> pan</div>
     <div id="story-panel" class="story-panel">
       <article id="story-left" class="story-card" aria-live="polite">

@@ -15,7 +15,9 @@ Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla
 - **Compliance mapping** to CIS, NIST SP 800-53 and SOC 2 Type II, with live GAP / REMEDIATED status.
 - **Multi-cloud remediation** in three tabs: Cloud Policy JSON, Terraform HCL and CLI.
 - **Exports.** Executive report (`.md`) and audit findings (`.json`).
-- **Graph UX.** Pan, wheel zoom, zoom buttons, node search, tabbed fix panel, keyboard shortcuts.
+- **Graph UX.** Pan, wheel zoom, zoom buttons, **Fit Graph**, node search, tabbed fix panel, keyboard shortcuts.
+- **Dense enterprise topologies.** Every scenario has 12 or 13 nodes (counting Internet Entry) grouped into five zone swimlanes: Public Edge / DMZ (DMZ / Public Subnet), Compute & Containers (Private App Subnet), Identity & Secrets (IAM & Secrets Control Plane), Internal Data Plane (Internal Data Subnet) and Crown Jewels (Restricted Data Vault). Each has parallel attack branches, multiple crown jewels (for example `prod-customers-db`, `kms-master-keys`, `stripe-billing-vault`) and hardened decoys such as `waf-protected-api` and `isolated-audit-logs` that no attack path can touch.
+- **Node inspector.** Hover a node to see its service type, zone and subnet, blast radius (number of downstream nodes still reachable) and exploit difficulty.
 - **Plain-English story panel** under the graph: an everyday analogy, step-by-step story, impact callout and a one-click fix hint on the left, and a matching real-world breach case study on the right. It updates when you click a node, edge or attack path or sever paths.
 - **8 attack scenarios**, each with analogies, MITRE ATT&CK logs and Terraform/CLI fixes.
 - **Test suite** using only `node:assert` (no npm).
@@ -93,9 +95,12 @@ IAM matching uses glob patterns for actions and resources (`*`, `iam:*`, ARN glo
 ### Blast Radius Risk Score
 
 ```
-score = min(100, sum(weight of every edge on any open path) + 15 * (number of distinct crown jewels reached))
+raw   = sum(weight of every edge on any open path) + 15 * (number of distinct crown jewels reached)
+score = raw                                         if raw <= 60
+score = round(60 + 40 * (1 - exp(-(raw - 60) / 120)))   otherwise
 ```
 
+The soft knee keeps small graphs exact and stops dense enterprise graphs from pinning at 100, so severing a path always lowers the score.
 Each edge counts once even when many paths share it. Severing an edge removes it from the search, so the score drops as paths close. `analyze` also records `vuln`, the edges exploitable before any severing, which keeps the compliance status stable while you sever.
 
 Per path, `describePath` reports hop count, weight sum and an exploitability rating: **Critical** at a weight sum of 70 or more (or 55 or more with a wildcard grant), **High** at 50 or more, **Medium** at 30 or more, otherwise **Low**. A path that does not begin with an internet-exposed edge is downgraded one level.
@@ -172,16 +177,18 @@ Workflow: pick a preset or paste your JSON, read the ranked choke points, apply 
 
 ## Presets and expected scores
 
-| Preset key | Scenario | Open paths | Score |
-|---|---|---|---|
-| `s3rds` | Exposed S3 to RDS Crown Jewels (AWS) | 3 | 97 |
-| `passrole` | EC2 IAM PassRole Privilege Escalation (AWS) | 1 | 91 |
-| `hardened` | Hardened Zero-Trust VPC (AWS) | 0 | 0 |
-| `azure` | Azure Blob to Key Vault Escalation | 1 | 79 |
-| `eks` | Kubernetes EKS Pod Escape to AWS Admin | 1 | 73 |
-| `cicd` | CI/CD Supply Chain Secret Leak to Production Deploy (AWS) | 2 | 83 |
-| `confused` | Over-Privileged Cross-Account IAM Trust (Confused Deputy) (AWS) | 1 | 73 |
-| `ransom` | Public Cloud Snapshot & Backup Ransomware Extortion (AWS) | 2 | 92 |
+| Preset key | Scenario | Nodes | Open paths | Score |
+|---|---|---|---|---|
+| `s3rds` | Exposed S3 to RDS Crown Jewels (AWS) | 12 | 4 | 82 |
+| `passrole` | EC2 IAM PassRole Privilege Escalation (AWS) | 12 | 6 | 86 |
+| `hardened` | Hardened Zero-Trust VPC (AWS) | 13 | 0 | 0 |
+| `azure` | Azure Blob to Key Vault Escalation | 12 | 3 | 86 |
+| `eks` | Kubernetes EKS Pod Escape to AWS Admin | 12 | 3 | 82 |
+| `cicd` | CI/CD Supply Chain Secret Leak to Production Deploy (AWS) | 12 | 4 | 85 |
+| `confused` | Over-Privileged Cross-Account IAM Trust (Confused Deputy) (AWS) | 13 | 3 | 84 |
+| `ransom` | Public Cloud Snapshot & Backup Ransomware Extortion (AWS) | 12 | 5 | 88 |
+
+Node counts include the implicit `internet` node. Each preset also carries `breach.records` and `breach.costM`, taken from its case study where a figure was published and otherwise marked as an illustrative estimate in `breach.recordsBasis` and `breach.costBasis`.
 
 ## Scenarios and real-world breach case studies
 
@@ -209,7 +216,7 @@ These values are asserted by `tests/engine.test.js`.
 | `R` | Reset: stop the simulation, restore all severed paths, clear selection and search, reset the view |
 | `Esc` | Clear the node search (when a query is active) |
 
-Shortcuts are ignored while typing in the JSON editor, search box or a select. The mouse wheel zooms the graph, dragging pans it, and the toolbar has zoom in, zoom out and **Reset View**.
+Shortcuts are ignored while typing in the JSON editor, search box or a select. The mouse wheel zooms the graph, dragging pans it, and the toolbar has zoom in, zoom out, **Reset View** and **Fit Graph** (frames every zone lane; also re-run on window resize).
 
 ## JSON schema reference
 
@@ -228,6 +235,8 @@ Shortcuts are ignored while typing in the JSON editor, search box or a select. T
       "contains": ["app-role"],    // credentials stored here
       "privileged": false,         // role: valuable escalation target
       "crownJewel": false,         // attack goal
+      "zone": "compute",           // optional swimlane: edge | compute | identity | data | crown (inferred from type if omitted)
+      "decoy": false,              // optional: hardened dead end, never on an attack path
       "arn": "arn:aws:..." }
   ],
   "securityGroups": [
@@ -244,7 +253,7 @@ Shortcuts are ignored while typing in the JSON editor, search box or a select. T
 }
 ```
 
-Node types: `s3`, `ec2`, `lambda`, `role`, `rds`, `alb`, `azure-blob`, `azure-vm`, `azure-identity`, `keyvault`, `k8s-ingress`, `k8s-pod`, `k8s-sa`. Validation rejects a non-object root, empty or duplicate node ids, unknown references in `links`, `iamPolicies` and `roleAssignments`, and non-array lists.
+Node types: `s3`, `ec2`, `lambda`, `role`, `rds`, `alb`, `azure-blob`, `azure-vm`, `azure-identity`, `keyvault`, `k8s-ingress`, `k8s-pod`, `k8s-sa`, `kms`. Validation rejects a non-object root, empty or duplicate node ids, an unknown `zone`, unknown references in `links`, `iamPolicies` and `roleAssignments`, and non-array lists.
 
 ## Testing
 
@@ -256,7 +265,7 @@ node tests/engine.test.js
 node tests/ui.smoke.test.js
 ```
 
-The engine tests cover preset scores, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 8 presets.
+The engine tests cover preset scores and the soft-knee curve, 10 to 13 node dense topologies, zone lanes, decoys, `downstreamCount`, `exploitDifficulty`, `fitView`, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 8 presets.
 
 ## Deployment (GitHub Pages)
 
