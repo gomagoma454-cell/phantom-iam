@@ -147,9 +147,9 @@
       }
     },
     confused: {
-      title: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
+      title: 'Over-Privileged Cross-Account IAM Trust',
       data: {
-        name: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
+        name: 'Over-Privileged Cross-Account IAM Trust',
         nodes: [
           { id: 'vendor-app', type: 'ec2', label: 'vendor-integration-host', sg: 'sg-vendor', role: 'vendor-role' },
           { id: 'vendor-role', type: 'role', label: 'vendor-access-role', arn: 'arn:aws:iam::444455556666:role/vendor-access-role' },
@@ -887,8 +887,8 @@
       analogy: 'Think of this like leaving a filing cabinet unlocked in a public lobby (the acme-backups S3 bucket). Inside that cabinet is a spare master keycard (app-role). Anyone walking past can grab that keycard and walk straight into the bank vault (prod-customers-db).',
       steps: ['A stranger on the Internet opens the unlocked cabinet (acme-backups is publicly readable).', 'They find the spare master keycard (app-role credentials stored in the bucket).', 'The keycard works at the vault door (app-role may connect to the database).', 'They walk out with every customer record (prod-customers-db).'],
       consequence: 'Customer database theft: every customer record could be copied and sold or used for extortion, followed by breach notification costs and regulatory scrutiny.',
-      oneClick: 'Sever the Internet to acme-backups edge (public read) by turning on S3 Block Public Access. That locks the cabinet and cuts every path.',
-      oneClickEdge: 'internet>backups:public-s3',
+      oneClick: 'Sever the app-role to prod-customers-db edge by removing rds-db:connect from app-role. That vault door sits on 2 of 3 attack paths, so also turn on S3 Block Public Access on acme-backups. Then also close the open web-server security group.',
+      oneClickEdge: 'app-role>proddb:iam-data',
       celebrate: 'The cabinet is locked. Strangers can no longer reach the keycard, so the vault stays shut.'
     },
     passrole: {
@@ -927,8 +927,8 @@
       analogy: 'Think of this like a construction site where the build crew leaves a spare key to the delivery trucks (ci-deploy-role) in a skip bin at the curb (ci-build-artifacts, publicly readable). Anyone can take that key and drive the truck straight into the finished building (prod-deployer) to deliver whatever they like.',
       steps: ['A stranger reads the public build artifacts bucket (or pokes the open CI runner port).', 'They find the CI deploy credentials.', 'The CI role is trusted to assume the production deploy role.', 'They push their own code into production (prod-deployer).'],
       consequence: 'Supply chain compromise: attackers can ship malicious code to production, steal customer data, or reach every customer who trusts your software.',
-      oneClick: 'Sever the Internet to ci-build-artifacts edge by blocking public access, then close the runner port and rotate the CI credentials.',
-      oneClickEdge: 'internet>artifacts:public-s3',
+      oneClick: 'Sever the ci-deploy-role to prod-deployer edge by removing sts:AssumeRole on the production deploy role. That edge sits on both attack paths. Then block public access on ci-build-artifacts, close the runner port and rotate the CI credentials.',
+      oneClickEdge: 'ci-role>prod-deployer:assume-role',
       celebrate: 'The skip bin is locked and the runner is closed. The CI key no longer leaves the site.'
     },
     confused: {
@@ -940,9 +940,9 @@
       celebrate: 'The vendor pass no longer works on the executive floor. Trust is now narrow and checked.'
     },
     ransom: {
-      analogy: 'Think of this like a company that leaves its building master key (ops-console-admin) in an unlocked drawer in the lobby (ops-config-share). A thief takes it, empties the safe (prod-customer-db), burns the spare copies (backup-vault) and then demands payment to talk.',
-      steps: ['A stranger reads the public ops config bucket.', 'They find the console admin credentials.', 'They copy or erase the production database.', 'They reach the backup vault and destroy the safety net, then demand a ransom.'],
-      consequence: 'Ransomware extortion: with live data and backups both in reach, the company has no clean way to recover and must decide whether to pay or close.',
+      analogy: 'Think of this like a company that leaves its building master key (ops-console-admin) in an unlocked drawer in the lobby (ops-config-share). A thief takes it, walks into the safe (prod-customer-db) and the backup vault (backup-vault), copies what is inside and then demands payment to stay quiet.',
+      steps: ['A stranger reads the public ops config bucket.', 'They find the console admin credentials.', 'They read and copy the production database.', 'They reach the backup vault and copy the backups too, then demand a ransom.'],
+      consequence: 'Ransomware extortion: with live data and backups both reachable, the attacker holds copies of everything and can threaten to leak it. The graph models access only, so deletion is a further risk, not a modeled step.',
       oneClick: 'Sever the Internet to ops-config-share edge by blocking public access, then rotate the console admin credentials and move backups to a separate account.',
       oneClickEdge: 'internet>ops-config:public-s3',
       celebrate: 'The drawer is locked. The master key is safe, so the backups stay safe too.'
@@ -1172,8 +1172,9 @@
       fillCallout($('story-consequence'), 'bad', 'What happens if you don\'t fix this?', base.consequence);
       var top = a.choke.edges[0], oneClick = base.oneClick;
       var staticEdge = key && STORIES[key] && STORIES[key].oneClickEdge;
+      var staticCount = (a.choke.edges.filter(function (x) { return x.id === staticEdge; })[0] || { count: 0 }).count;
       if (!anyVuln) oneClick = oneClick || 'Nothing to sever.';
-      else if (!(staticEdge && a.vuln[staticEdge] && !state.severed[staticEdge]) && top) {
+      else if (!(staticEdge && a.vuln[staticEdge] && !state.severed[staticEdge] && staticCount >= top.count) && top) {
         var te = g.edges.filter(function (x) { return x.id === top.id; })[0];
         oneClick = 'Sever ' + lbl(te.from) + ' to ' + lbl(te.to) + ' (' + te.label + '). It sits on ' + top.count + ' of ' + open + ' open attack paths.';
       } else if (!oneClick && top) {

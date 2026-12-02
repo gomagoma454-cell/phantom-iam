@@ -262,6 +262,7 @@ test('STORIES and CASE_STUDIES cover all presets with required fields and no em 
     assert.ok(Array.isArray(s.steps) && s.steps.length >= 3, k + ' steps');
     if (s.oneClickEdge) assert.ok(g.edges.some(function (e) { return e.id === s.oneClickEdge; }), k + ' oneClickEdge exists');
     else assert.strictEqual(k, 'hardened');
+    if (s.oneClickEdge) { var ch = E.analyze(g).choke.edges; var me = ch.filter(function (e) { return e.id === s.oneClickEdge; })[0]; assert.ok(me && me.count >= ch[0].count, k + ' oneClickEdge is a top choke edge'); }
     ['name', 'year', 'whatHappened', 'impact', 'lesson', 'fidelity'].forEach(function (f) { assert.ok(typeof c[f] === 'string' && c[f].length > 3, k + ' case ' + f); });
     assert.ok(Array.isArray(c.badges) && c.badges.length >= 2, k + ' badges');
     assert.ok(!/\u2014/.test(JSON.stringify([s, c])), k + ' em dash');

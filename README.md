@@ -180,7 +180,7 @@ Workflow: pick a preset or paste your JSON, read the ranked choke points, apply 
 | `azure` | Azure Blob to Key Vault Escalation | 1 | 79 |
 | `eks` | Kubernetes EKS Pod Escape to AWS Admin | 1 | 73 |
 | `cicd` | CI/CD Supply Chain Secret Leak to Production Deploy (AWS) | 2 | 83 |
-| `confused` | Over-Privileged Cross-Account IAM Trust, Confused Deputy (AWS) | 1 | 73 |
+| `confused` | Over-Privileged Cross-Account IAM Trust (AWS) | 1 | 73 |
 | `ransom` | Public Cloud Snapshot & Backup Ransomware Extortion (AWS) | 2 | 92 |
 
 ## Scenarios and real-world breach case studies
@@ -195,7 +195,7 @@ The story panel shows the case study for the loaded preset. Only publicly report
 | 4 | Azure Blob to Key Vault Escalation | Microsoft AI research Azure SAS token exposure | 2023 | 38TB exposed, including secrets, private keys and 30,000+ Teams messages; no fine publicly reported |
 | 5 | Kubernetes EKS Pod Escape to AWS Admin | Tesla Kubernetes console breach | 2018 | Passwordless dashboard, exposed AWS credentials, cryptomining; no fine publicly reported |
 | 6 | CI/CD Supply Chain Secret Leak to Production Deploy | Codecov Bash Uploader supply chain breach | 2021 | About 29,000 customers potentially affected; HashiCorp, Twilio and Rapid7 disclosed impact |
-| 7 | Over-Privileged Cross-Account IAM Trust (Confused Deputy) | Uber internal systems breach (analogy: the real entry was contractor credentials and MFA fatigue, then hardcoded admin credentials) | 2022 | Access to AWS and GCP consoles and other internal systems; no fine publicly tied to this incident |
+| 7 | Over-Privileged Cross-Account IAM Trust | Uber internal systems breach (analogy: the real entry was contractor credentials and MFA fatigue, then hardcoded admin credentials) | 2022 | Access to AWS and GCP consoles and other internal systems; no fine publicly tied to this incident |
 | 8 | Public Cloud Snapshot & Backup Ransomware Extortion | Code Spaces cloud account takeover | 2014 | Data, backups and configurations deleted after a ransom demand; the company shut down |
 
 These values are asserted by `tests/engine.test.js`.
