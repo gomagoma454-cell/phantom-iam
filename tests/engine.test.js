@@ -224,6 +224,54 @@ test('port all produces protocol -1 fixes, never port 0', function () {
   assert.ok(/--protocol tcp --port 22/.test(p22.cli));
 });
 
+test('8 presets, scores unchanged, new presets have paths and sever to 0', function () {
+  assert.deepStrictEqual(Object.keys(E.PRESETS), ['s3rds', 'passrole', 'hardened', 'azure', 'eks', 'cicd', 'confused', 'ransom']);
+  assert.strictEqual(load('azure').a.score, 79);
+  assert.strictEqual(load('eks').a.score, 73);
+  ['cicd', 'confused', 'ransom'].forEach(function (k) {
+    var r = load(k);
+    assert.ok(r.a.paths.length >= 1, k + ' has a path');
+    assert.ok(r.a.score > 0, k + ' score');
+    assert.strictEqual(E.analyze(r.g, sevAll(r.a)).score, 0, k + ' severs to 0');
+  });
+});
+
+test('every preset edge has MITRE tags, 3-format fixes and simulation events', function () {
+  Object.keys(E.PRESETS).forEach(function (k) {
+    var r = load(k);
+    r.g.edges.forEach(function (e) {
+      assert.ok(E.mitreFor(e, r.g).length >= 1, k + ' mitre ' + e.id);
+      var m = E.remediation(e, r.g);
+      assert.ok(m.json && m.terraform && m.cli, k + ' fix ' + e.id);
+      assert.ok(!/^# (No Terraform|Review)/.test(m.terraform + m.cli), k + ' template ' + e.id);
+      var ev = E.simulationEvents([e], r.g)[0];
+      assert.ok(ev.eventName && ev.eventName !== 'Unknown' && ev.mitre && ev.cli, k + ' sim ' + e.id);
+    });
+  });
+});
+
+test('STORIES and CASE_STUDIES cover all presets with required fields and no em dash', function () {
+  var keys = Object.keys(E.PRESETS);
+  assert.deepStrictEqual(Object.keys(E.STORIES), keys);
+  assert.deepStrictEqual(Object.keys(E.CASE_STUDIES), keys);
+  keys.forEach(function (k) {
+    var s = E.STORIES[k], c = E.CASE_STUDIES[k], g = load(k).g;
+    ['analogy', 'consequence', 'oneClick', 'celebrate'].forEach(function (f) { assert.ok(typeof s[f] === 'string' && s[f].length > 20, k + ' story ' + f); });
+    assert.ok(Array.isArray(s.steps) && s.steps.length >= 3, k + ' steps');
+    if (s.oneClickEdge) assert.ok(g.edges.some(function (e) { return e.id === s.oneClickEdge; }), k + ' oneClickEdge exists');
+    else assert.strictEqual(k, 'hardened');
+    ['name', 'year', 'whatHappened', 'impact', 'lesson', 'fidelity'].forEach(function (f) { assert.ok(typeof c[f] === 'string' && c[f].length > 3, k + ' case ' + f); });
+    assert.ok(Array.isArray(c.badges) && c.badges.length >= 2, k + ' badges');
+    assert.ok(!/\u2014/.test(JSON.stringify([s, c])), k + ' em dash');
+  });
+  assert.ok(/Capital One/.test(E.CASE_STUDIES.passrole.name) && /\$270M/.test(E.CASE_STUDIES.passrole.impact));
+  assert.ok(/potentially affected/.test(E.CASE_STUDIES.cicd.impact));
+  var kinds = {};
+  Object.keys(E.PRESETS).forEach(function (k) { load(k).g.edges.forEach(function (e) { kinds[e.kind] = 1; }); });
+  Object.keys(kinds).forEach(function (kd) { assert.ok(E.EDGE_STORY[kd], 'edge story ' + kd); });
+  assert.ok(E.NODE_STORY.internet && E.NODE_STORY.role);
+});
+
 var failed = 0;
 tests.forEach(function (t) {
   try { t[1](); console.log('ok   ' + t[0]); }

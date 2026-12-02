@@ -124,6 +124,74 @@
         ],
         links: [{ from: 'ingress', to: 'pod', port: 8080 }]
       }
+    },
+    cicd: {
+      title: 'CI/CD Supply Chain Secret Leak to Production Deploy',
+      data: {
+        name: 'CI/CD Supply Chain Secret Leak to Production Deploy',
+        nodes: [
+          { id: 'artifacts', type: 's3', label: 'ci-build-artifacts', arn: 'arn:aws:s3:::ci-build-artifacts', publicRead: true, contains: ['ci-role'] },
+          { id: 'runner', type: 'ec2', label: 'ci-runner', sg: 'sg-runner', role: 'ci-role' },
+          { id: 'ci-role', type: 'role', label: 'ci-deploy-role', arn: 'arn:aws:iam::111122223333:role/ci-deploy-role' },
+          { id: 'prod-deployer', type: 'role', label: 'prod-deployer', privileged: true, crownJewel: true, arn: 'arn:aws:iam::111122223333:role/prod-deployer' }
+        ],
+        securityGroups: [
+          { id: 'sg-runner', ingress: [{ port: 8080, cidr: '0.0.0.0/0' }] }
+        ],
+        iamPolicies: [
+          { role: 'ci-role', statements: [
+            { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/prod-deployer' }
+          ] }
+        ],
+        links: []
+      }
+    },
+    confused: {
+      title: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
+      data: {
+        name: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
+        nodes: [
+          { id: 'vendor-app', type: 'ec2', label: 'vendor-integration-host', sg: 'sg-vendor', role: 'vendor-role' },
+          { id: 'vendor-role', type: 'role', label: 'vendor-access-role', arn: 'arn:aws:iam::444455556666:role/vendor-access-role' },
+          { id: 'admin-role', type: 'role', label: 'prod-admin-role', privileged: true, arn: 'arn:aws:iam::111122223333:role/prod-admin-role' },
+          { id: 'ledger', type: 'rds', label: 'internal-ledger-db', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-LEDGER/*', sg: 'sg-ledger', crownJewel: true }
+        ],
+        securityGroups: [
+          { id: 'sg-vendor', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-ledger', ingress: [{ port: 5432, source: 'sg-internal' }] }
+        ],
+        iamPolicies: [
+          { role: 'vendor-role', statements: [
+            { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/prod-admin-role' }
+          ] },
+          { role: 'admin-role', statements: [
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: '*' }
+          ] }
+        ],
+        links: []
+      }
+    },
+    ransom: {
+      title: 'Public Cloud Snapshot & Backup Ransomware Extortion',
+      data: {
+        name: 'Public Cloud Snapshot & Backup Ransomware Extortion',
+        nodes: [
+          { id: 'ops-config', type: 's3', label: 'ops-config-share', arn: 'arn:aws:s3:::ops-config-share', publicRead: true, contains: ['ops-admin'] },
+          { id: 'ops-admin', type: 'role', label: 'ops-console-admin', arn: 'arn:aws:iam::111122223333:role/ops-console-admin' },
+          { id: 'backups', type: 's3', label: 'backup-vault', arn: 'arn:aws:s3:::backup-vault', crownJewel: true, dataClass: 'Backups and snapshots' },
+          { id: 'proddb', type: 'rds', label: 'prod-customer-db', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*', sg: 'sg-db', crownJewel: true }
+        ],
+        securityGroups: [
+          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-app' }] }
+        ],
+        iamPolicies: [
+          { role: 'ops-admin', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: 'arn:aws:s3:::backup-vault/*' },
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*' }
+          ] }
+        ],
+        links: []
+      }
     }
   };
 
@@ -745,7 +813,176 @@
     return pos;
   }
 
-  var api = { PRESETS: PRESETS, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
+  /* ---------- real-world breach case studies (publicly reported facts only) ---------- */
+  var CASE_STUDIES = {
+    s3rds: {
+      name: 'Accenture Unsecured S3 Buckets (with Toyota T-Connect as a related case)', year: '2017',
+      badges: ['Public cloud storage', 'Exposed credentials and keys', 'No fine publicly reported'],
+      whatHappened: 'Security researchers at UpGuard found four Amazon S3 buckets belonging to Accenture that anyone on the Internet could read. They held credentials, secret keys and other sensitive data. Anyone who found the bucket address could download the files, and the keys inside opened more doors. A related case: in 2022 Toyota said a contractor had published source code containing an access key to a data server on a public GitHub repository, which exposed about 296,000 customer records. That was a public code repository, not an S3 bucket, but the failure is the same: a secret left where the public can read it.',
+      impact: 'UpGuard reported roughly 137GB of data in the exposed Accenture buckets. No regulatory fine has been publicly reported for either incident. Toyota reported about 296,000 customer records potentially exposed.',
+      lesson: 'Never store keys in publicly readable storage, and turn on S3 Block Public Access for every bucket.',
+      fidelity: 'Analogical match: the simulation shows a public bucket holding a role credential, as in the Accenture buckets. The Toyota case involved a public code repository instead.'
+    },
+    passrole: {
+      name: 'Capital One Cloud Data Breach', year: 'July 2019',
+      badges: ['SSRF', 'EC2 metadata role theft', '$270M+ total cost', '~106M people'],
+      whatHappened: 'An attacker exploited a misconfigured web application firewall running on an EC2 instance using server-side request forgery (SSRF). That made the server call its own instance metadata service, which handed over temporary credentials for the attached IAM role. The role was allowed to list and read S3 buckets, so the attacker copied the data out.',
+      impact: 'About 106 million people in the US and Canada were affected. The US Office of the Comptroller of the Currency fined Capital One $80M in 2020, and the company agreed to a $190M class action settlement. Together that is $270M+ before other costs.',
+      lesson: 'Enforce IMDSv2 and give every instance role the smallest permissions it needs.',
+      fidelity: 'Analogical match: the simulation uses an exposed admin port and an iam:PassRole escalation, while Capital One used SSRF. Both end in stolen instance role power.'
+    },
+    hardened: {
+      name: 'Zero-Trust Reference Architecture', year: 'Reference design',
+      badges: ['Reference design, no breach', 'IMDSv2', 'Private subnets', 'Least-privilege IAM'],
+      whatHappened: 'This is not a breach. It is a design that blocks the common cloud attack chain. Only the load balancer faces the Internet, the app and database sit in private subnets and accept traffic only from the layer in front of them, IMDSv2 stops simple metadata theft, and IAM policies deny risky actions such as iam:PassRole.',
+      impact: 'No breach and no loss. The score is 0 because no route exists from the Internet to the crown jewel.',
+      lesson: 'Layered, least-privilege design removes the paths attackers rely on to move sideways.',
+      fidelity: 'Reference design, not a real incident.'
+    },
+    azure: {
+      name: 'Microsoft AI Research Azure SAS Token Exposure', year: '2023',
+      badges: ['Over-permissive SAS token', 'Public GitHub repo', '38TB exposed', 'No fine publicly reported'],
+      whatHappened: 'Wiz researchers found that Microsoft AI researchers had shared a link in a public GitHub repository containing an Azure Storage SAS token. The token was far too permissive and valid for a very long time, so it granted access to an entire storage account rather than a few files.',
+      impact: 'About 38TB of data was exposed, including employee workstation backups, secrets, private keys and more than 30,000 internal Microsoft Teams messages. No fine has been publicly reported.',
+      lesson: 'Scope SAS tokens to one container with a short expiry, or use Entra ID access instead.',
+      fidelity: 'Analogical match: the simulation uses a public blob container that leads to a managed identity and Key Vault, while the real case was a leaked SAS token.'
+    },
+    eks: {
+      name: 'Tesla Kubernetes Console Breach', year: '2018',
+      badges: ['No-password K8s dashboard', 'Stolen AWS credentials', 'Cryptomining', 'No fine publicly reported'],
+      whatHappened: 'RedLock researchers found that Tesla\'s Kubernetes administration console was reachable from the Internet with no password. One pod exposed AWS credentials, which gave access to data in an Amazon S3 bucket. Attackers also used the cluster to run cryptocurrency mining software.',
+      impact: 'Tesla\'s cloud compute was used for cryptomining, and the exposed credentials reached an S3 bucket with sensitive data. No fine has been publicly reported.',
+      lesson: 'Never expose cluster dashboards without authentication, and keep cloud credentials out of pods.',
+      fidelity: 'Analogical match: the simulation shows a pod service account escalating to an AWS admin role, while Tesla\'s pod exposed static credentials.'
+    },
+    cicd: {
+      name: 'Codecov Bash Uploader Supply Chain Breach', year: '2021',
+      badges: ['Compromised CI script', 'Stolen CI secrets', '~29,000 customers potentially affected', 'HashiCorp, Twilio, Rapid7'],
+      whatHappened: 'Attackers modified Codecov\'s Bash Uploader script, which customers ran inside their CI pipelines, roughly from January 31 to April 1, 2021. The altered script sent the pipeline\'s environment variables, which often held tokens and keys, to a server the attacker controlled.',
+      impact: 'Codecov reported about 29,000 customers as potentially affected. HashiCorp, Twilio and Rapid7 publicly disclosed impact on their own systems. Exact total losses were not published.',
+      lesson: 'Treat CI secrets as high-value targets: keep them short-lived, scoped, and never trust a script you download at build time without verifying it.',
+      fidelity: 'Analogical match: the simulation uses leaked CI credentials that reach a production deploy role, while Codecov was a tampered build script.'
+    },
+    confused: {
+      name: 'Uber Internal Systems Breach', year: '2022',
+      badges: ['Contractor credentials + MFA fatigue', 'Hardcoded admin credentials', 'AWS and GCP consoles', 'No fine publicly tied to this incident'],
+      whatHappened: 'An attacker used a contractor\'s compromised credentials and repeated MFA push requests until the contractor approved one. Inside the network the attacker found hardcoded admin credentials in PowerShell scripts on an internal share. They gave access to a privileged access management tool and to cloud consoles (AWS and GCP) and other internal systems.',
+      impact: 'The attacker reached many internal systems and posted screenshots to prove it. No fine amount has been publicly tied to this incident, and no exact dollar loss was published.',
+      lesson: 'Remove standing admin credentials from scripts and limit what any one vendor or contractor identity can reach.',
+      fidelity: 'Analogy only: the cross-account trust in the simulation illustrates the over-broad trust and standing privilege problem. Uber\'s initial access was stolen contractor credentials, not a trust policy.'
+    },
+    ransom: {
+      name: 'Code Spaces Cloud Account Takeover', year: 'June 2014',
+      badges: ['Control panel compromise', 'Ransom demand', 'Backups deleted', 'Company shut down'],
+      whatHappened: 'An attacker gained access to Code Spaces\' AWS control panel and demanded a ransom. When the company tried to regain control, the attacker deleted most customer data, backups and machine configurations.',
+      impact: 'Code Spaces said it could not recover and shut down permanently. No exact dollar figure is claimed here.',
+      lesson: 'Keep backups in a separate account with delete protection, and protect console access with MFA and least privilege.',
+      fidelity: 'Analogical match: the simulation shows leaked admin credentials reaching backups and the production database.'
+    }
+  };
+
+  /* ---------- plain-English stories per preset ---------- */
+  var STORIES = {
+    s3rds: {
+      analogy: 'Think of this like leaving a filing cabinet unlocked in a public lobby (the acme-backups S3 bucket). Inside that cabinet is a spare master keycard (app-role). Anyone walking past can grab that keycard and walk straight into the bank vault (prod-customers-db).',
+      steps: ['A stranger on the Internet opens the unlocked cabinet (acme-backups is publicly readable).', 'They find the spare master keycard (app-role credentials stored in the bucket).', 'The keycard works at the vault door (app-role may connect to the database).', 'They walk out with every customer record (prod-customers-db).'],
+      consequence: 'Customer database theft: every customer record could be copied and sold or used for extortion, followed by breach notification costs and regulatory scrutiny.',
+      oneClick: 'Sever the Internet to acme-backups edge (public read) by turning on S3 Block Public Access. That locks the cabinet and cuts every path.',
+      oneClickEdge: 'internet>backups:public-s3',
+      celebrate: 'The cabinet is locked. Strangers can no longer reach the keycard, so the vault stays shut.'
+    },
+    passrole: {
+      analogy: 'Think of this like a visitor who tricks the front desk (dev-bastion, with its door open to everyone) into handing over a staff badge (dev-role). That badge lets them stamp any other badge they like, so they print a master badge (admin-role) and open the ledger vault (prod-ledger-db).',
+      steps: ['A stranger finds the open door on dev-bastion (SSH open to the Internet).', 'They take the staff badge that the machine carries (dev-role credentials).', 'The badge is allowed to hand out any other badge (iam:PassRole on *), so they pick the master one (admin-role).', 'The master badge opens the vault (prod-ledger-db).'],
+      consequence: 'Full cloud account takeover: with admin rights an attacker can read or delete anything, steal the ledger database, or lock the company out.',
+      oneClick: 'Sever the Internet to dev-bastion edge (open SSH) by closing port 22 to the world. Then also scope iam:PassRole on dev-role.',
+      oneClickEdge: 'internet>bastion:open-sg',
+      celebrate: 'The front door is shut. The badge cannot be stolen, so no master badge gets printed.'
+    },
+    hardened: {
+      analogy: 'Think of this like a secure office building: visitors only reach a guarded lobby (edge-alb), staff areas have their own locked doors (private subnets), badges only open the rooms they need (least-privilege IAM), and nobody can print a master badge (iam:PassRole denied).',
+      steps: ['Visitors can only talk to the guarded lobby (edge-alb).', 'The lobby only passes approved traffic to the app (app-server).', 'The app badge opens only its own database (prod-customers-db).', 'No route exists from the street to the vault.'],
+      consequence: 'Nothing to fix here. If this design drifts, for example someone opens a database port to the world, the score rises and a path appears.',
+      oneClick: 'Nothing to sever. Keep the guardrails in place and re-run the analysis after every infrastructure change.',
+      oneClickEdge: null,
+      celebrate: 'Zero attack paths. This is what a well-locked building looks like.'
+    },
+    azure: {
+      analogy: 'Think of this like a storage room with a window left open to the street (public-blob-container). Inside is a note saying which employee ID tag the delivery van (vm-managed-identity) uses. The tag (app-managed-identity) opens the safe holding every password (prod-kv-secrets).',
+      steps: ['A stranger reads files from the public container with no login.', 'They learn about the virtual machine and its built-in identity.', 'They use that identity, which is allowed to act as a Contributor on the vault.', 'They open the password safe (prod-kv-secrets).'],
+      consequence: 'Secrets theft leading to account takeover: with every password and key in the vault, an attacker can sign in to other systems as your applications.',
+      oneClick: 'Sever the Internet to public-blob-container edge by setting the container access level to private.',
+      oneClickEdge: 'internet>blob:public-blob',
+      celebrate: 'The window is shut. The identity tag stays private and the safe stays closed.'
+    },
+    eks: {
+      analogy: 'Think of this like a reception desk (ingress-nginx) that lets any visitor through to a back office (compromised-pod). A drawer in that office holds a company badge (irsa-serviceaccount) that is allowed to rewrite the rules of who is an administrator, so the visitor promotes themselves to head of the organization (OrganizationAdmin).',
+      steps: ['A stranger reaches the Kubernetes ingress from the Internet.', 'They take over a pod behind it (compromised-pod).', 'They read the service account token mounted in the pod.', 'The token may attach policies, so they grant themselves OrganizationAdmin.'],
+      consequence: 'Full cloud account takeover and cryptojacking: an organization admin can create unlimited compute at your expense, read all data, and delete backups.',
+      oneClick: 'Sever the compromised-pod to irsa-serviceaccount edge by disabling the automounted token and tightening the IRSA trust.',
+      oneClickEdge: 'pod>sa:irsa',
+      celebrate: 'The badge is out of reach. The pod can no longer promote itself.'
+    },
+    cicd: {
+      analogy: 'Think of this like a construction site where the build crew leaves a spare key to the delivery trucks (ci-deploy-role) in a skip bin at the curb (ci-build-artifacts, publicly readable). Anyone can take that key and drive the truck straight into the finished building (prod-deployer) to deliver whatever they like.',
+      steps: ['A stranger reads the public build artifacts bucket (or pokes the open CI runner port).', 'They find the CI deploy credentials.', 'The CI role is trusted to assume the production deploy role.', 'They push their own code into production (prod-deployer).'],
+      consequence: 'Supply chain compromise: attackers can ship malicious code to production, steal customer data, or reach every customer who trusts your software.',
+      oneClick: 'Sever the Internet to ci-build-artifacts edge by blocking public access, then close the runner port and rotate the CI credentials.',
+      oneClickEdge: 'internet>artifacts:public-s3',
+      celebrate: 'The skip bin is locked and the runner is closed. The CI key no longer leaves the site.'
+    },
+    confused: {
+      analogy: 'Think of this like a building that gives a visiting vendor (vendor-access-role) a pass that says "the front desk will vouch for me anywhere". The front desk (prod-admin-role trust) never checks who is asking, so a stranger borrowing the vendor pass can walk into the executive floor and open the ledger room (internal-ledger-db).',
+      steps: ['A stranger reaches the vendor integration host from the Internet.', 'They use the vendor role the host carries.', 'The production admin role trusts that vendor role without extra checks.', 'The admin role opens the ledger database (internal-ledger-db).'],
+      consequence: 'Full internal infrastructure takeover: a trusted third party identity becomes a way into your most sensitive systems, and the breach looks like normal vendor traffic.',
+      oneClick: 'Sever the vendor-access-role to prod-admin-role edge by narrowing the trust policy (specific principal, external ID, and MFA).',
+      oneClickEdge: 'vendor-role>admin-role:assume-role',
+      celebrate: 'The vendor pass no longer works on the executive floor. Trust is now narrow and checked.'
+    },
+    ransom: {
+      analogy: 'Think of this like a company that leaves its building master key (ops-console-admin) in an unlocked drawer in the lobby (ops-config-share). A thief takes it, empties the safe (prod-customer-db), burns the spare copies (backup-vault) and then demands payment to talk.',
+      steps: ['A stranger reads the public ops config bucket.', 'They find the console admin credentials.', 'They copy or erase the production database.', 'They reach the backup vault and destroy the safety net, then demand a ransom.'],
+      consequence: 'Ransomware extortion: with live data and backups both in reach, the company has no clean way to recover and must decide whether to pay or close.',
+      oneClick: 'Sever the Internet to ops-config-share edge by blocking public access, then rotate the console admin credentials and move backups to a separate account.',
+      oneClickEdge: 'internet>ops-config:public-s3',
+      celebrate: 'The drawer is locked. The master key is safe, so the backups stay safe too.'
+    }
+  };
+
+  /* Generic analogies used when a node, edge or path is selected, or for custom topologies. */
+  var EDGE_STORY = {
+    'public-s3': 'An unlocked cabinet in a public lobby: anyone walking past can read what is inside.',
+    'public-blob': 'A storage room window left open to the street: anyone can look in and take files.',
+    'open-sg': 'A door on the building that is open to everyone, not only staff.',
+    'network': 'A hallway between two rooms with no guard, so someone inside one room can walk into the other.',
+    'leaked-creds': 'A spare key card left in the cabinet: whoever opens it gets the key.',
+    'assume': 'A staff badge carried by the machine: whoever controls the machine can use the badge.',
+    'assume-role': 'A badge that lets its holder put on another badge, because the other role trusts it.',
+    'irsa': 'A badge stored in a drawer inside the pod: anyone who takes over the pod takes the badge.',
+    'passrole': 'The power to hand out any badge, including a master badge, to a new machine.',
+    'attach-policy': 'The power to write new rules on a badge, such as making yourself an administrator.',
+    'iam-data': 'A badge that is allowed to open a data room, so the holder can read everything in it.',
+    'rbac': 'A role assignment that gives an identity broad rights over a safe full of secrets.'
+  };
+
+  var NODE_STORY = {
+    internet: 'The street outside the building: anyone in the world can stand here.',
+    s3: 'A filing cabinet full of files. If the cabinet is unlocked, anyone can read them.',
+    'azure-blob': 'A filing cabinet full of files. If the cabinet is unlocked, anyone can read them.',
+    ec2: 'A staff computer room. Whoever takes it over also gets the badge it carries.',
+    'azure-vm': 'A staff computer room. Whoever takes it over also gets the badge it carries.',
+    lambda: 'A small robot worker. Whoever controls it uses its badge.',
+    role: 'A staff badge. The more doors it opens, the more dangerous it is when stolen.',
+    'azure-identity': 'A staff badge. The more doors it opens, the more dangerous it is when stolen.',
+    rds: 'A vault of structured records, such as customers or transactions.',
+    alb: 'A guarded reception desk that decides which visitors go through.',
+    keyvault: 'A safe holding passwords and keys for other systems.',
+    'k8s-ingress': 'A reception desk in front of your containers.',
+    'k8s-pod': 'A small back office running one application. A takeover here exposes the badge inside.',
+    'k8s-sa': 'A badge stored for a pod, which can open cloud doors.'
+  };
+
+  var api = { PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
     chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
