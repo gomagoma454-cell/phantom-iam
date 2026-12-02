@@ -11,6 +11,11 @@ Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla
 - **Blast Radius Risk Score (0 to 100)** that recomputes live as edges are severed.
 - **Choke point ranking.** Path-count betweenness for nodes and edges, with the critical nodes highlighted.
 - **Breach simulation.** Animated step-by-step compromise with a telemetry console styled after CloudTrail, Azure Activity, K8s audit and VPC/NSG flow logs. Events are synthetic templates, not real log data.
+- **Cinematic 4-phase breach and Live Attack HUD.** Simulate Breach runs Phase 1 Recon & Perimeter Sweep (sonar ring from Internet Entry), Phase 2 Foothold & Credential Theft (shockwave plus floating "Token Stolen" and "IAM Escalated" pills), Phase 3 Parallel Lateral Movement (red packets race down every open branch while blocked or decoy edges flash a shield) and Phase 4 Crown Jewel Exfiltration (gold and red streams flow back to Internet Entry). A translucent HUD over the graph shows the phase and a live "Records Exposed" and "Estimated Breach Cost ($M)" ticker, driven by the scenario's `breach` figures. Phase timing, the ticker and the Defend Live rules are pure exported functions (`buildPhasePlan`, `phaseAt`, `damageAt`, `defendTimeline`, `defendOutcome`, `sfxPlan`).
+- **Defend Live.** The Defend Live button runs the attacker hop by hop in slow motion with a per-hop countdown bar. Sever the critical choke point before a crown jewel falls. If every path is blocked you see "BREACH CONTAINED — Attack Neutralized" with your response time. If the attacker gets through you see "CROWN JEWEL BREACHED — Try Severing the Choke Point Faster".
+- **Ambient flow and sever effects.** Active haunted edges carry flowing particles even when idle, and severing an edge plays a shockwave and shield-lock animation.
+- **Cyber sound effects.** The SFX toggle (off by default) synthesizes a sonar ping, electric zap, shield lock and warning chime with the native Web Audio API. The AudioContext is created only after you click the toggle, and everything is silent if the browser has no Web Audio. No audio files are used.
+- **Reduced motion.** With `prefers-reduced-motion: reduce`, ambient particles, rings and drifting animations are disabled and static states are shown.
 - **MITRE ATT&CK mapping** for every edge kind.
 - **Compliance mapping** to CIS, NIST SP 800-53 and SOC 2 Type II, with live GAP / REMEDIATED status.
 - **Multi-cloud remediation** in three tabs: Cloud Policy JSON, Terraform HCL and CLI.
@@ -212,6 +217,7 @@ These values are asserted by `tests/engine.test.js`.
 | Key | Action |
 |---|---|
 | `Space` | Start or stop the breach simulation |
+| `D` | Start or stop Defend Live |
 | `S` | Sever or restore the selected edge or node |
 | `R` | Reset: stop the simulation, restore all severed paths, clear selection and search, reset the view |
 | `Esc` | Clear the node search (when a query is active) |
@@ -265,7 +271,7 @@ node tests/engine.test.js
 node tests/ui.smoke.test.js
 ```
 
-The engine tests cover preset scores and the soft-knee curve, 10 to 13 node dense topologies, zone lanes, decoys, `downstreamCount`, `exploitDifficulty`, `fitView`, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 8 presets.
+The engine tests cover preset scores and the soft-knee curve, 10 to 13 node dense topologies, zone lanes, decoys, `downstreamCount`, `exploitDifficulty`, `fitView`, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events, plus the phase plan, damage ticker, Defend Live outcome and SFX plan. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 8 presets.
 
 ## Deployment (GitHub Pages)
 

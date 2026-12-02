@@ -76,7 +76,7 @@ function bodyLines() { return ids['console-body'].children.length; }
 
 t('all required control ids exist in index.html', function () {
   ['preset', 'json', 'error', 'analyze', 'format', 'reset', 'graph', 'score', 'gauge-arc', 'verdict', 'pathcount', 'paths', 'detail', 'sever', 'severall', 'restore', 'fix', 'copy',
-    'simulate', 'speed', 'zin', 'zout', 'zreset', 'search', 'exp-md', 'exp-json', 'delta', 'compliance', 'console', 'console-toggle', 'console-body', 'tab-json', 'tab-terraform', 'tab-cli', 'pathdetail', 'chokelist']
+    'simulate', 'defend', 'sfx', 'hud', 'hud-phase', 'hud-records', 'hud-cost', 'hud-bar', 'hud-banner', 'speed', 'zin', 'zout', 'zreset', 'search', 'exp-md', 'exp-json', 'delta', 'compliance', 'console', 'console-toggle', 'console-body', 'tab-json', 'tab-terraform', 'tab-cli', 'pathdetail', 'chokelist']
     .forEach(function (i) { assert.ok(htmlIds.indexOf(i) >= 0, 'missing #' + i); });
   assert.ok(/role="tablist"/.test(html));
 });
@@ -400,6 +400,120 @@ t('dense presets render 10-13 nodes and sever all drives each to 0', function ()
     ids.restore.click();
   });
   sel('s3rds');
+});
+
+function vpKids() { return ids.graph.children[0].children; }
+function fxCount() { var f = vpKids().filter(function (c) { return c.className === 'fxstatic'; })[0]; return f ? f.children.length : 0; }
+
+t('Live Attack HUD shows phases and damage ticker during simulate, with ambient particles when idle', function () {
+  sel('passrole');
+  assert.ok(vpKids().some(function (c) { return c.className === 'ambient'; }), 'ambient particles on haunted edges');
+  assert.strictEqual(ids.hud.style.display, 'none');
+  ids.simulate.click();
+  assert.notStrictEqual(ids.hud.style.display, 'none');
+  var seen = {};
+  var n = 0;
+  while (rafQ.length && n++ < 5000) {
+    var q = rafQ; rafQ = []; now += 250; q.forEach(function (f) { f(now); });
+    seen[ids['hud-phase'].textContent] = true;
+    if (!ids.hud.style.display) assert.ok(vpKids().some(function (c) { return c.className === 'fxlive'; }));
+  }
+  ['Phase 1: Recon & Perimeter Sweep', 'Phase 2: Foothold & Credential Theft', 'Phase 3: Parallel Lateral Movement', 'Phase 4: Crown Jewel Exfiltration'].forEach(function (p) { assert.ok(seen[p], p); });
+  assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 106,000,000');
+  assert.strictEqual(ids['hud-cost'].textContent, 'Estimated Breach Cost: $270.00M');
+  assert.ok(/Phase 1/.test(ids['console-body'].textContent));
+  ids.simulate.click(); ids.simulate.click();
+  key('r');
+  assert.strictEqual(ids.hud.style.display, 'none');
+});
+
+t('severing an edge spawns shockwave and shield-lock effects', function () {
+  sel('s3rds');
+  ids.paths.children[0].fire('click');
+  key('s');
+  assert.ok(fxCount() >= 3, 'fx count ' + fxCount());
+  key('r');
+});
+
+t('Defend Live: severing everything in time shows the contained banner and response time', function () {
+  sel('s3rds');
+  ids.defend.click();
+  assert.ok(ids.defend.className.indexOf('running') >= 0);
+  assert.notStrictEqual(ids.hud.style.display, 'none');
+  for (var i = 0; i < 3; i++) { var q = rafQ; rafQ = []; now += 250; q.forEach(function (f) { f(now); }); }
+  assert.ok(/Defend Live/.test(ids['hud-phase'].textContent));
+  ids.severall.click();
+  runSim();
+  assert.strictEqual(ids['hud-banner'].textContent, '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized');
+  assert.ok(/Response time: \d+\.\ds/.test(ids['hud-phase'].textContent), ids['hud-phase'].textContent);
+  assert.ok(ids.defend.className.indexOf('running') < 0);
+  key('r');
+});
+
+t('Defend Live: doing nothing ends with the crown jewel breached banner', function () {
+  sel('s3rds');
+  key('d');
+  runSim();
+  assert.strictEqual(ids['hud-banner'].textContent, '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster');
+  assert.ok(/Records Exposed: 296,000/.test(ids['hud-records'].textContent));
+  assert.ok(/CROWN JEWEL BREACHED/.test(ids['console-body'].textContent));
+  key('r');
+  sel('hardened');
+  ids.defend.click();
+  assert.ok(ids.defend.className.indexOf('running') < 0);
+  sel('s3rds');
+});
+
+t('SFX toggle is off by default and silent without Web Audio', function () {
+  assert.strictEqual(ids.sfx.textContent, '\uD83D\uDD07 SFX Off');
+  ids.sfx.click();
+  assert.strictEqual(ids.sfx.textContent, '\uD83D\uDD0A SFX On');
+  assert.doesNotThrow(function () { ids.simulate.click(); runSim(); });
+  ids.sfx.click();
+  assert.strictEqual(ids.sfx.textContent, '\uD83D\uDD07 SFX Off');
+});
+
+t('SFX with an AudioContext stub creates it lazily on click and plays oscillators', function () {
+  var made = 0, osc = 0;
+  function Ctx() {
+    made++; this.currentTime = 0; this.state = 'running'; this.destination = {};
+    this.createOscillator = function () { osc++; return { frequency: { setValueAtTime: function () {}, exponentialRampToValueAtTime: function () {} }, connect: function () {}, start: function () {}, stop: function () {} }; };
+    this.createGain = function () { return { gain: { setValueAtTime: function () {}, exponentialRampToValueAtTime: function () {} }, connect: function () {} }; };
+  }
+  global.window = { AudioContext: Ctx };
+  sel('s3rds');
+  ids.simulate.click(); runSim();
+  assert.strictEqual(made, 0, 'no AudioContext before the toggle is clicked');
+  ids.sfx.click();
+  assert.strictEqual(made, 1);
+  var before = osc;
+  ids.simulate.click(); runSim();
+  assert.ok(osc > before, 'tones played');
+  ids.sfx.click();
+  var off = osc;
+  ids.simulate.click(); runSim();
+  assert.strictEqual(osc, off, 'no tones when toggled off');
+  delete global.window;
+});
+
+t('prefers-reduced-motion disables ambient particles and decorative rings', function () {
+  global.window = { matchMedia: function () { return { matches: true }; } };
+  sel('s3rds');
+  assert.ok(!vpKids().some(function (c) { return c.className === 'ambient'; }));
+  ids.paths.children[0].fire('click');
+  function ringsAndLocks() {
+    var f = vpKids().filter(function (c) { return c.className === 'fxstatic'; })[0];
+    return { rings: f.children.filter(function (c) { return /fx-shield|fx-shock/.test(c.className); }).length, locks: f.children.filter(function (c) { return /fx-lock/.test(c.className); }).length };
+  }
+  var b4 = ringsAndLocks();
+  key('s');
+  var af = ringsAndLocks();
+  assert.strictEqual(af.rings, b4.rings, 'no new decorative rings');
+  assert.ok(af.locks > b4.locks, 'static lock still shown');
+  key('r');
+  delete global.window;
+  sel('s3rds');
+  assert.ok(vpKids().some(function (c) { return c.className === 'ambient'; }));
 });
 
 console.log('all ' + pass + ' ui smoke tests passed');

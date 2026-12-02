@@ -1201,10 +1201,94 @@
     kms: 'The master key room: whoever holds these keys can unlock every locked box in the company.'
   };
 
+  /* ---------- cinematic breach plan, damage ticker, defend live and sfx (pure, no DOM) ---------- */
+  var PHASE_NAMES = ['Recon & Perimeter Sweep', 'Foothold & Credential Theft', 'Parallel Lateral Movement', 'Crown Jewel Exfiltration'];
+  var PHASE_IDS = ['recon', 'foothold', 'lateral', 'exfil'];
+  var PLAN_MS = { recon: 1400, foothold: 1600, firstHop: 1000, hop: 900, lateralPad: 300, exfil: 2400 };
+  var DEFEND_HOP_MS = 3000;
+
+  function buildPhasePlan(paths, graph, severed) {
+    severed = severed || {};
+    paths = paths || [];
+    var maxLen = 0, open = {}, nodesOn = { internet: true };
+    paths.forEach(function (p) {
+      maxLen = Math.max(maxLen, p.length);
+      p.forEach(function (e) { open[e.id] = true; nodesOn[e.from] = true; nodesOn[e.to] = true; });
+    });
+    var lateralMs = Math.max(1, maxLen - 1) * PLAN_MS.hop + PLAN_MS.lateralPad;
+    var durs = [PLAN_MS.recon, PLAN_MS.foothold, lateralMs, PLAN_MS.exfil], t = 0;
+    var plan = PHASE_IDS.map(function (id, i) {
+      var ph = { id: id, index: i, name: PHASE_NAMES[i], label: 'Phase ' + (i + 1) + ': ' + PHASE_NAMES[i], startMs: t, endMs: t + durs[i], durationMs: durs[i] };
+      t += durs[i];
+      return ph;
+    });
+    var seenProbe = {};
+    plan[0].probes = [];
+    paths.forEach(function (p) { if (p.length && !seenProbe[p[0].id]) { seenProbe[p[0].id] = true; plan[0].probes.push(p[0].id); } });
+    plan[1].hops = []; plan[2].hops = [];
+    paths.forEach(function (p, pi) {
+      p.forEach(function (e, i) {
+        if (i === 0) plan[1].hops.push({ pathIndex: pi, hop: 0, edgeId: e.id, to: e.to, startMs: plan[1].startMs, endMs: plan[1].startMs + PLAN_MS.firstHop });
+        else {
+          var s = plan[2].startMs + (i - 1) * PLAN_MS.hop;
+          plan[2].hops.push({ pathIndex: pi, hop: i, edgeId: e.id, to: e.to, startMs: s, endMs: s + PLAN_MS.hop });
+        }
+      });
+    });
+    plan[2].blocked = (graph && graph.edges ? graph.edges : []).filter(function (e) {
+      var to = graph.byId && graph.byId[e.to];
+      return !open[e.id] && nodesOn[e.from] && (severed[e.id] || (to && to.decoy));
+    }).map(function (e) { return e.id; });
+    plan[3].crowns = [];
+    paths.forEach(function (p) { if (p.length && plan[3].crowns.indexOf(p[p.length - 1].to) < 0) plan[3].crowns.push(p[p.length - 1].to); });
+    return plan;
+  }
+
+  function phaseAt(plan, ms) {
+    var i = 0;
+    while (i < plan.length - 1 && ms >= plan[i].endMs) i++;
+    var ph = plan[i];
+    return { index: i, phase: ph, progress: Math.max(0, Math.min(1, (ms - ph.startMs) / (ph.durationMs || 1))), done: ms >= plan[plan.length - 1].endMs };
+  }
+
+  function damageAt(breach, progress) {
+    var b = breach || {}, p = Math.max(0, Math.min(1, Number(progress) || 0));
+    return { records: Math.round((Number(b.records) || 0) * p), costM: Math.round((Number(b.costM) || 0) * p * 100) / 100, progress: p };
+  }
+
+  function defendTimeline(path, hopMs) {
+    var step = hopMs > 0 ? hopMs : DEFEND_HOP_MS;
+    return (path || []).map(function (e, i) { return { hop: i, edgeId: e.id, from: e.from, to: e.to, startMs: i * step, endMs: (i + 1) * step }; });
+  }
+
+  var BANNER_CONTAINED = '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized';
+  var BANNER_BREACHED = '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster';
+
+  /* state: { paths: [{ blocked, reached }], elapsedMs } */
+  function defendOutcome(st) {
+    var ps = (st && st.paths) || [], ms = Math.max(0, Number(st && st.elapsedMs) || 0);
+    if (ps.some(function (p) { return p.reached; })) return { status: 'breached', banner: BANNER_BREACHED, responseMs: null };
+    if (ps.length && ps.every(function (p) { return p.blocked; })) return { status: 'contained', banner: BANNER_CONTAINED, responseMs: ms };
+    return { status: 'running', banner: '', responseMs: null };
+  }
+
+  var SFX_PLANS = {
+    recon: [{ type: 'sine', freq: 1200, endFreq: 800, dur: 0.5, gain: 0.06, delay: 0 }, { type: 'sine', freq: 1200, endFreq: 800, dur: 0.5, gain: 0.025, delay: 0.25 }],
+    zap: [{ type: 'sawtooth', freq: 900, endFreq: 120, dur: 0.18, gain: 0.05, delay: 0 }, { type: 'square', freq: 1800, endFreq: 400, dur: 0.1, gain: 0.025, delay: 0.04 }],
+    shield: [{ type: 'square', freq: 140, endFreq: 90, dur: 0.12, gain: 0.05, delay: 0 }, { type: 'triangle', freq: 520, endFreq: 260, dur: 0.2, gain: 0.05, delay: 0.1 }],
+    chime: [{ type: 'sine', freq: 880, endFreq: 880, dur: 0.3, gain: 0.07, delay: 0 }, { type: 'sine', freq: 660, endFreq: 660, dur: 0.3, gain: 0.07, delay: 0.3 }, { type: 'sine', freq: 880, endFreq: 880, dur: 0.45, gain: 0.07, delay: 0.6 }]
+  };
+  function sfxPlan(event) {
+    var p = SFX_PLANS[event];
+    return p ? p.map(function (t) { return { type: t.type, freq: t.freq, endFreq: t.endFreq, dur: t.dur, gain: t.gain, delay: t.delay }; }) : [];
+  }
+
   var api = { PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
     ZONES: ZONES, ZONE_ORDER: ZONE_ORDER, TYPE_ICON: TYPE_ICON, zoneOf: zoneOf, zoneLanes: zoneLanes, graphBounds: graphBounds, fitView: fitView, downstreamCount: downstreamCount,
     exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
-    simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport };
+    simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport,
+    buildPhasePlan: buildPhasePlan, phaseAt: phaseAt, damageAt: damageAt, defendTimeline: defendTimeline, defendOutcome: defendOutcome, sfxPlan: sfxPlan,
+    BANNER_CONTAINED: BANNER_CONTAINED, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
 
@@ -1213,7 +1297,7 @@
   var NS = 'http://www.w3.org/2000/svg';
   var VW = 1000, VH = 560;
   var state = { storyKey: null, initialPaths: 0, graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
-    speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {} };
+    speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {}, pos: {}, fx: [], sfx: false };
   var sim = null;
 
   function el(tag, attrs, parent) {
@@ -1453,6 +1537,7 @@
     svg.innerHTML = '';
     var vp = el('g', { id: 'viewport' }, svg);
     var arr2 = arrange(g, VW, VH), pos = arr2.pos;
+    state.pos = pos;
     hideTip();
     arr2.lanes.forEach(function (l) {
       var lg = el('g', { 'class': 'lane lane-' + l.zone }, vp);
@@ -1473,6 +1558,10 @@
       var cls = 'edge ' + (sev ? 'severed' : hot ? 'haunted' : 'dim') + (state.sel && state.sel.type === 'edge' && state.sel.id === e.id ? ' sel' : '') +
         (sp ? (spEdge[e.id] ? ' pathsel' : ' fade') : '');
       var path = el('path', { d: d, 'class': cls }, vp);
+      if (hot && !sev && !reducedMotion()) {
+        var amb = el('circle', { r: 3, 'class': 'ambient' }, vp);
+        el('animateMotion', { dur: '2.6s', repeatCount: 'indefinite', path: d }, amb);
+      }
       var hit = el('path', { d: d, 'class': 'hit' }, vp);
       hit.addEventListener('click', function () { select('edge', e.id); });
       path.addEventListener('click', function () { select('edge', e.id); });
@@ -1507,7 +1596,11 @@
       grp.addEventListener('mouseleave', hideTip);
     });
     state.firstMatch = firstMatch ? pos[firstMatch.id] : null;
-    if (sim) { sim.dot = el('circle', { r: 9, 'class': 'attacker', cx: sim.x || -50, cy: sim.y || -50 }, vp); }
+    var nowMs = Date.now();
+    state.fx = state.fx.filter(function (f) { return nowMs - f.t0 < f.dur; });
+    var fxs = el('g', { id: 'fxstatic', 'class': 'fxstatic' }, vp);
+    state.fx.forEach(function (f) { renderFx(f, fxs); });
+    el('g', { id: 'fxlive', 'class': 'fxlive' }, vp);
     applyView(true);
   }
 
@@ -1642,7 +1735,15 @@
     var edges = selectedEdges().filter(function (e) { return state.analysis.vuln[e.id]; });
     if (!edges.length) return;
     var allSev = edges.every(function (e) { return state.severed[e.id]; });
-    edges.forEach(function (e) { if (allSev) delete state.severed[e.id]; else state.severed[e.id] = true; });
+    edges.forEach(function (e) {
+      if (allSev) delete state.severed[e.id];
+      else {
+        state.severed[e.id] = true;
+        var m = edgeMid(e.id);
+        addFx('shock', m.x, m.y, '', 'blue'); addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14);
+      }
+    });
+    if (!allSev) playSfx('shield');
     refresh();
   }
 
@@ -1677,6 +1778,88 @@
     html('div', 'cmd', '$ ' + ev.cli, row);
   }
 
+  /* ---------- motion, effects, hud and sfx helpers ---------- */
+  function reducedMotion() {
+    try { return typeof window !== 'undefined' && !!window.matchMedia && !!window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    catch (err) { return false; }
+  }
+
+  var audio = null;
+  function audioCtor() {
+    try { return typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext || null) : null; } catch (err) { return null; }
+  }
+  function ensureAudio() {
+    if (audio) return audio;
+    try { var C2 = audioCtor(); if (C2) audio = new C2(); } catch (err) { audio = null; }
+    return audio;
+  }
+  function playSfx(event) {
+    if (!state.sfx || !audio) return;
+    try {
+      if (audio.state === 'suspended' && audio.resume) audio.resume();
+      var t0 = audio.currentTime || 0;
+      sfxPlan(event).forEach(function (tone) {
+        var osc = audio.createOscillator(), gain = audio.createGain(), s0 = t0 + tone.delay;
+        osc.type = tone.type;
+        osc.frequency.setValueAtTime(tone.freq, s0);
+        if (tone.endFreq !== tone.freq) osc.frequency.exponentialRampToValueAtTime(tone.endFreq, s0 + tone.dur);
+        gain.gain.setValueAtTime(tone.gain, s0);
+        gain.gain.exponentialRampToValueAtTime(0.0001, s0 + tone.dur);
+        osc.connect(gain); gain.connect(audio.destination);
+        osc.start(s0); osc.stop(s0 + tone.dur + 0.02);
+      });
+    } catch (err) { /* audio is optional; fail silently */ }
+  }
+  function toggleSfx() {
+    state.sfx = !state.sfx;
+    var b = $('sfx');
+    b.textContent = state.sfx ? '\uD83D\uDD0A SFX On' : '\uD83D\uDD07 SFX Off';
+    b.setAttribute('aria-pressed', state.sfx ? 'true' : 'false');
+    if (state.sfx) ensureAudio();
+    playSfx('shield');
+  }
+
+  var FX_DUR = { radar: 1800, shock: 1100, pill: 2200, shield: 900, lock: 1400 };
+  function addFx(kind, x, y, text, cls) {
+    if (reducedMotion() && (kind === 'radar' || kind === 'shock' || kind === 'shield')) return;
+    var f = { kind: kind, x: x, y: y, text: text || '', cls: cls || '', t0: Date.now(), dur: FX_DUR[kind] || 1200 };
+    state.fx.push(f);
+    var box = $('fxstatic');
+    if (box) renderFx(f, box);
+  }
+  function renderFx(f, parent) {
+    var age = Math.max(0, Date.now() - f.t0), delay = '-' + age + 'ms';
+    var g = el('g', { transform: 'translate(' + f.x + ',' + f.y + ')', 'class': 'fx fx-' + f.kind }, parent), e;
+    if (f.kind === 'pill') {
+      e = el('g', { 'class': 'fx-pill ' + f.cls }, g);
+      var w = 12 + f.text.length * 5.6;
+      el('rect', { x: -w / 2, y: -9, width: w, height: 17, rx: 8 }, e);
+      var t = el('text', { y: 3, 'text-anchor': 'middle' }, e); t.textContent = f.text;
+    } else if (f.kind === 'lock') {
+      e = el('g', { 'class': 'fx-pill lock' }, g);
+      var lt = el('text', { y: 5, 'text-anchor': 'middle' }, e); lt.textContent = '\uD83D\uDD12';
+    } else {
+      e = el('circle', { r: 10, 'class': 'fx-ring ' + f.kind + ' ' + f.cls }, g);
+    }
+    e.style.animationDelay = delay;
+  }
+  function nodePos(id) { return state.pos[id] || { x: 0, y: 0 }; }
+  function edgeMid(id) { var g = state.geom[id]; return g ? bez(g, 0.5) : { x: 0, y: 0 }; }
+
+  function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+  function hudShow(on) { var h = $('hud'); if (h) h.style.display = on ? '' : 'none'; }
+  function hudPhase(text) { $('hud-phase').textContent = text; }
+  function hudDamage(d) {
+    $('hud-records').textContent = 'Records Exposed: ' + fmtInt(d.records);
+    $('hud-cost').textContent = 'Estimated Breach Cost: $' + d.costM.toFixed(2) + 'M';
+  }
+  function hudBar(frac) { $('hud-bar').style.width = Math.max(0, Math.min(100, frac * 100)) + '%'; }
+  function hudBanner(text, cls) { var b = $('hud-banner'); b.textContent = text; b.className = 'hud-banner' + (cls ? ' ' + cls : ''); }
+  function hudReset() { hudPhase(''); hudDamage(damageAt(null, 0)); hudBar(0); hudBanner('', ''); }
+  function currentBreach() { var p = PRESETS[state.presetKey]; return p && p.breach ? p.breach : null; }
+
+  function pillFor(kind) { return kind === 'passrole' || kind === 'attach-policy' || kind === 'assume-role' || kind === 'assume' || kind === 'irsa' ? ['\uD83D\uDD13 IAM Escalated', 'iam'] : ['\uD83D\uDD11 Token Stolen', 'token']; }
+
   /* ---------- breach simulation ---------- */
   function simPaths() {
     var a = state.analysis, sp = selPathEdges();
@@ -1689,10 +1872,14 @@
     return out;
   }
 
-  function setSimUi(on) {
-    var b = $('simulate');
-    b.textContent = on ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
-    b.className = 'btn attack' + (on ? ' running' : '');
+  function setSimUi(on, mode) {
+    var b = $('simulate'), d = $('defend');
+    b.textContent = on && mode === 'breach' ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
+    b.className = 'btn attack' + (on && mode === 'breach' ? ' running' : '');
+    if (d) {
+      d.textContent = on && mode === 'defend' ? '\u25A0 Stop Defense' : '\uD83D\uDEE1\uFE0F Defend Live';
+      d.className = 'btn defend' + (on && mode === 'defend' ? ' running' : '');
+    }
   }
 
   function stopSim(clear) {
@@ -1700,8 +1887,16 @@
     var had = !!sim;
     sim = null;
     setSimUi(false);
+    hudShow(false);
     if (clear) state.compromised = {};
     if (had && state.graph) draw();
+  }
+
+  function startLoop() {
+    hudShow(true); hudReset();
+    setSimUi(true, sim.mode);
+    draw();
+    sim.raf = requestAnimationFrame(simStep);
   }
 
   function simulate() {
@@ -1709,42 +1904,178 @@
     var paths = simPaths();
     state.compromised = {};
     if (!paths.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
-    var hops = [];
-    paths.forEach(function (p, pi) {
-      simulationEvents(p, state.graph).forEach(function (ev, i) { hops.push({ edge: p[i], ev: ev, first: i === 0, pi: pi, last: i === p.length - 1 }); });
+    var plan = buildPhasePlan(paths, state.graph, state.severed), hops = [];
+    var events = paths.map(function (p) { return simulationEvents(p, state.graph); });
+    plan[1].hops.concat(plan[2].hops).forEach(function (h) {
+      h.ev = events[h.pathIndex][h.hop];
+      h.last = h.hop === paths[h.pathIndex].length - 1;
+      h.key = h.pathIndex + ':' + h.hop;
+      hops.push(h);
     });
     logLine('info', '[sim] breach simulation started: ' + paths.length + ' path(s), speed ' + state.speed + 'x');
-    sim = { hops: hops, i: 0, t0: null, raf: null, dot: null, x: 0, y: 0, started: -1 };
-    setSimUi(true);
-    draw();
-    sim.raf = requestAnimationFrame(simStep);
+    sim = { mode: 'breach', plan: plan, paths: paths, hops: hops, t: 0, last: null, raf: null, started: {}, done: {}, phase: -1, shield: false, crown: false };
+    startLoop();
+  }
+
+  function defend() {
+    if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    var open = state.analysis.paths.slice(0, 30);
+    state.compromised = {};
+    if (!open.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
+    var attackers = open.map(function (p) {
+      var tl = defendTimeline(p, DEFEND_HOP_MS);
+      return { path: p, tl: tl, total: tl[tl.length - 1].endMs, blocked: false, reached: false, frozen: null, done: {} };
+    });
+    logLine('info', '[defend] attacker advancing hop by hop, ' + attackers.length + ' open path(s). Sever the choke point before a crown jewel falls.');
+    sim = { mode: 'defend', attackers: attackers, t: 0, real: 0, last: null, raf: null };
+    startLoop();
+    hudPhase('\uD83D\uDEE1\uFE0F Defend Live: sever the choke point before the attacker reaches a crown jewel');
+  }
+
+  function drawPacket(live, geo, f, cls) {
+    var pt = bez(geo, Math.max(0, Math.min(1, f)));
+    el('circle', { cx: pt.x, cy: pt.y, r: 6, 'class': cls }, live);
+  }
+
+  function compromise(edge, kind) {
+    state.compromised[edge.to] = true;
+    var p = nodePos(edge.to), pl = pillFor(kind);
+    addFx('shock', p.x, p.y, '', 'red');
+    addFx('pill', p.x, p.y - 28, pl[0], pl[1]);
+    playSfx('zap');
   }
 
   function simStep(ts) {
     if (!sim) return;
-    var h = sim.hops[sim.i], geo = state.geom[h.edge.id];
-    if (sim.t0 === null) { sim.t0 = ts; }
-    if (sim.started !== sim.i) {
-      sim.started = sim.i;
-      if (h.first) logLine('info', '[sim] attacker enters via Internet, target ' + state.graph.byId[h.edge.to].label);
-      logEvent(h.ev);
-    }
-    var f = (ts - sim.t0) / (1000 / state.speed);
-    if (f >= 1) {
-      state.compromised[h.edge.to] = true;
-      if (h.last) logLine('bad', '[sim] crown jewel compromised: ' + state.graph.byId[h.edge.to].label);
-      sim.i++; sim.t0 = null;
-      if (sim.i >= sim.hops.length) {
-        var n = Object.keys(state.compromised).length;
-        logLine('info', '[sim] simulation complete, ' + n + ' node(s) compromised');
-        sim = null; setSimUi(false); draw();
-        return;
+    if (sim.last === null) sim.last = ts;
+    var raw = ts - sim.last;
+    sim.t += raw * state.speed; sim.last = ts;
+    if (sim.mode === 'defend') { sim.real += raw; defendStep(); return; }
+    breachStep();
+  }
+
+  function breachStep() {
+    var plan = sim.plan, pa = phaseAt(plan, sim.t), dirty = false, live = $('fxlive');
+    if (pa.index !== sim.phase) {
+      sim.phase = pa.index;
+      hudPhase(pa.phase.label);
+      logLine('info', '[sim] ' + pa.phase.label);
+      if (pa.index === 0) { var ip = nodePos('internet'); addFx('radar', ip.x, ip.y, '', 'sonar'); playSfx('recon'); }
+      if (pa.index === 2 && !sim.shield) {
+        sim.shield = true;
+        plan[2].blocked.forEach(function (id) {
+          var m = edgeMid(id); addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14);
+        });
+        if (plan[2].blocked.length) playSfx('shield');
       }
-      draw();
-    } else if (geo && sim.dot) {
-      var pt = bez(geo, Math.max(0, f));
-      sim.x = pt.x; sim.y = pt.y;
-      sim.dot.setAttribute('cx', pt.x); sim.dot.setAttribute('cy', pt.y);
+    }
+    sim.hops.forEach(function (h) {
+      if (!sim.started[h.key] && sim.t >= h.startMs) {
+        sim.started[h.key] = true;
+        if (h.hop === 0) logLine('info', '[sim] attacker enters via Internet, target ' + state.graph.byId[sim.paths[h.pathIndex][0].to].label);
+        logEvent(h.ev);
+      }
+      if (!sim.done[h.key] && sim.t >= h.endMs) {
+        sim.done[h.key] = true;
+        var edge = sim.paths[h.pathIndex][h.hop];
+        compromise(edge, edge.kind);
+        if (h.last) {
+          logLine('bad', '[sim] crown jewel compromised: ' + state.graph.byId[edge.to].label);
+          if (!sim.crown) { sim.crown = true; playSfx('chime'); }
+        }
+        dirty = true;
+      }
+    });
+    if (dirty) { draw(); live = $('fxlive'); }
+    if (live) {
+      live.innerHTML = '';
+      sim.hops.forEach(function (h) {
+        if (sim.started[h.key] && !sim.done[h.key]) drawPacket(live, state.geom[h.edgeId], (sim.t - h.startMs) / (h.endMs - h.startMs), 'attacker packet');
+      });
+      if (pa.index === 3) {
+        sim.paths.forEach(function (p) {
+          for (var k = 0; k < 3; k++) {
+            var u = (pa.progress * 2 + k / 3) % 1, L = p.length, idx = Math.min(L - 1, Math.floor(u * L)), fr = u * L - idx;
+            var e = p[L - 1 - idx];
+            if (state.geom[e.id]) drawPacket(live, state.geom[e.id], 1 - fr, 'exfil ' + (k % 2 ? 'red' : 'gold'));
+          }
+        });
+      }
+    }
+    if (pa.index === 3) hudDamage(damageAt(currentBreach(), pa.done ? 1 : pa.progress));
+    if (pa.done) {
+      var n = Object.keys(state.compromised).length;
+      hudDamage(damageAt(currentBreach(), 1));
+      hudBanner('Breach simulation complete: ' + n + ' node(s) compromised', 'bad');
+      logLine('info', '[sim] simulation complete, ' + n + ' node(s) compromised');
+      sim = null; setSimUi(false); draw();
+      return;
+    }
+    sim.raf = requestAnimationFrame(simStep);
+  }
+
+  function defendStep() {
+    var dirty = false, lead = null, leadHop = null;
+    sim.attackers.forEach(function (a) {
+      if (a.reached) return;
+      if (!a.blocked) {
+        a.tl.forEach(function (h) {
+          if (h.endMs > sim.t && state.severed[h.edgeId]) a.blocked = true;
+        });
+        if (a.blocked) {
+          a.frozen = sim.t;
+          var cur = a.tl.filter(function (h) { return h.endMs > sim.t; })[0];
+          var m = edgeMid(cur.edgeId);
+          addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14);
+          logLine('info', '[defend] attack deflected at ' + (state.graph.byId[cur.to] || { label: cur.to }).label);
+          dirty = true;
+        }
+      }
+      if (a.blocked) return;
+      a.tl.forEach(function (h) {
+        if (!a.done[h.hop] && sim.t >= h.endMs) {
+          a.done[h.hop] = true;
+          var edge = a.path[h.hop];
+          if (!state.compromised[edge.to]) { logEvent(simulationEvents([edge], state.graph)[0]); compromise(edge, edge.kind); dirty = true; }
+        }
+      });
+      if (sim.t >= a.total) a.reached = true;
+      else if (!lead || a.total < lead.total) { lead = a; }
+    });
+    var out = defendOutcome({ paths: sim.attackers, elapsedMs: sim.real });
+    if (lead && out.status === 'running') {
+      leadHop = lead.tl.filter(function (h) { return h.endMs > sim.t; })[0];
+      hudBar(1 - (sim.t - leadHop.startMs) / (leadHop.endMs - leadHop.startMs));
+      hudPhase('\uD83D\uDEE1\uFE0F Defend Live: hop ' + (leadHop.hop + 1) + '/' + lead.tl.length + ' toward ' + (state.graph.byId[leadHop.to] || { label: leadHop.to }).label + '. Sever the choke point now!');
+    }
+    if (dirty) draw();
+    var live = $('fxlive');
+    if (live) {
+      live.innerHTML = '';
+      sim.attackers.forEach(function (a) {
+        if (a.reached) return;
+        var tt = a.blocked ? a.frozen : sim.t, h = a.tl.filter(function (x) { return x.endMs > tt; })[0];
+        if (h && state.geom[h.edgeId]) drawPacket(live, state.geom[h.edgeId], (tt - h.startMs) / (h.endMs - h.startMs), 'attacker packet' + (a.blocked ? ' stalled' : ''));
+      });
+    }
+    if (out.status !== 'running') {
+      var breached = out.status === 'breached', secs = (breached ? sim.real : out.responseMs) / 1000;
+      hudBar(0);
+      hudBanner(out.banner, breached ? 'bad' : 'good');
+      if (breached) {
+        hudDamage(damageAt(currentBreach(), 1));
+        var cj = sim.attackers.filter(function (a) { return a.reached; })[0], cp = nodePos(cj.path[cj.path.length - 1].to);
+        hudPhase('Crown jewel reached after ' + secs.toFixed(1) + 's');
+        logLine('bad', '[defend] ' + out.banner);
+        addFx('shock', cp.x, cp.y, '', 'red');
+        playSfx('chime');
+      } else {
+        hudPhase('Response time: ' + secs.toFixed(1) + 's');
+        logLine('info', '[defend] ' + out.banner + ' Response time ' + secs.toFixed(1) + 's');
+        playSfx('shield');
+      }
+      sim = null; setSimUi(false); draw();
+      return;
     }
     sim.raf = requestAnimationFrame(simStep);
   }
@@ -1844,6 +2175,7 @@
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
     if (k === ' ' || k === 'Spacebar') { if (ev.preventDefault) ev.preventDefault(); simulate(); }
+    else if (k === 'd' || k === 'D') defend();
     else if (k === 's' || k === 'S') toggleSever();
     else if (k === 'r' || k === 'R') resetAll();
   }
@@ -1871,6 +2203,9 @@
     });
     ['json', 'terraform', 'cli'].forEach(function (t) { $('tab-' + t).addEventListener('click', function () { setTab(t); }); });
     $('simulate').addEventListener('click', simulate);
+    $('defend').addEventListener('click', defend);
+    $('sfx').addEventListener('click', toggleSfx);
+    $('sfx').textContent = '\uD83D\uDD07 SFX Off';
     $('speed').addEventListener('click', function () { state.speed = state.speed === 1 ? 2 : 1; $('speed').textContent = state.speed + 'x'; });
     $('zin').addEventListener('click', function () { zoomBy(1.25); });
     $('zout').addEventListener('click', function () { zoomBy(0.8); });

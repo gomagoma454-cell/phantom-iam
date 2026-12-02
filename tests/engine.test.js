@@ -377,6 +377,67 @@ test('kms crown jewels produce iam-data edges with kms remediation', function ()
   assert.strictEqual(E.describePath([e], r.g).blastRadius.dataClass, 'Encryption keys');
 });
 
+test('buildPhasePlan returns 4 contiguous phases with hops, blocked decoy edges and crowns', function () {
+  var r = load('s3rds');
+  var paths = r.a.paths;
+  var plan = E.buildPhasePlan(paths, r.g, {});
+  assert.deepStrictEqual(plan.map(function (p) { return p.id; }), ['recon', 'foothold', 'lateral', 'exfil']);
+  assert.ok(/^Phase 1: Recon & Perimeter Sweep$/.test(plan[0].label));
+  for (var i = 1; i < 4; i++) assert.strictEqual(plan[i].startMs, plan[i - 1].endMs);
+  assert.strictEqual(plan[1].hops.length, paths.length);
+  var total = 0; paths.forEach(function (p) { total += p.length - 1; });
+  assert.strictEqual(plan[2].hops.length, total);
+  assert.ok(plan[3].crowns.length >= 1);
+  assert.ok(plan[0].probes.length >= 1);
+  var ph = E.phaseAt(plan, plan[2].startMs + 1);
+  assert.strictEqual(ph.index, 2);
+  assert.strictEqual(E.phaseAt(plan, plan[3].endMs + 5).done, true);
+  assert.strictEqual(E.phaseAt(plan, 0).index, 0);
+  var empty = E.buildPhasePlan([], r.g, {});
+  assert.strictEqual(empty.length, 4);
+});
+
+test('damageAt scales records and cost with progress and clamps', function () {
+  var b = E.PRESETS.passrole.breach;
+  assert.deepStrictEqual(E.damageAt(b, 0), { records: 0, costM: 0, progress: 0 });
+  var half = E.damageAt(b, 0.5);
+  assert.strictEqual(half.records, 53000000);
+  assert.strictEqual(half.costM, 135);
+  var full = E.damageAt(b, 7);
+  assert.strictEqual(full.records, b.records);
+  assert.strictEqual(full.costM, b.costM);
+  assert.strictEqual(E.damageAt(null, 1).records, 0);
+  assert.strictEqual(E.damageAt(b, -1).records, 0);
+});
+
+test('defendTimeline and defendOutcome decide contained vs breached', function () {
+  var r = load('s3rds'), p = r.a.paths[0];
+  var tl = E.defendTimeline(p, 3000);
+  assert.strictEqual(tl.length, p.length);
+  assert.strictEqual(tl[0].startMs, 0);
+  assert.strictEqual(tl[tl.length - 1].endMs, 3000 * p.length);
+  assert.strictEqual(tl[1].startMs, tl[0].endMs);
+  assert.strictEqual(E.defendOutcome({ paths: [{ blocked: false, reached: false }], elapsedMs: 100 }).status, 'running');
+  var ok = E.defendOutcome({ paths: [{ blocked: true }, { blocked: true }], elapsedMs: 4200 });
+  assert.strictEqual(ok.status, 'contained');
+  assert.strictEqual(ok.responseMs, 4200);
+  assert.strictEqual(ok.banner, '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized');
+  var bad = E.defendOutcome({ paths: [{ blocked: true }, { reached: true }], elapsedMs: 9000 });
+  assert.strictEqual(bad.status, 'breached');
+  assert.strictEqual(bad.responseMs, null);
+  assert.strictEqual(bad.banner, '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster');
+  assert.strictEqual(E.defendOutcome({ paths: [] }).status, 'running');
+});
+
+test('sfxPlan maps events to tone parameters and ignores unknown events', function () {
+  ['recon', 'zap', 'shield', 'chime'].forEach(function (ev) {
+    var plan = E.sfxPlan(ev);
+    assert.ok(plan.length >= 1, ev);
+    plan.forEach(function (t) { assert.ok(t.freq > 0 && t.dur > 0 && t.gain > 0 && t.gain < 0.2 && t.delay >= 0 && typeof t.type === 'string'); });
+  });
+  assert.deepStrictEqual(E.sfxPlan('nope'), []);
+});
+
 var failed = 0;
 tests.forEach(function (t) {
   try { t[1](); console.log('ok   ' + t[0]); }
