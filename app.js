@@ -2,7 +2,9 @@
 (function (root) {
   'use strict';
 
-  var TYPE_LABEL = { internet: 'Internet Entry', s3: 'S3 Bucket', ec2: 'EC2', lambda: 'Lambda', role: 'IAM Role', rds: 'RDS', alb: 'Load Balancer' };
+  var TYPE_LABEL = { internet: 'Internet Entry', s3: 'S3 Bucket', ec2: 'EC2', lambda: 'Lambda', role: 'IAM Role', rds: 'RDS', alb: 'Load Balancer',
+    'azure-blob': 'Azure Blob Container', 'azure-vm': 'Azure VM', 'azure-identity': 'Managed Identity', keyvault: 'Key Vault',
+    'k8s-ingress': 'K8s Ingress', 'k8s-pod': 'K8s Pod', 'k8s-sa': 'K8s ServiceAccount' };
 
   /* ---------- presets ---------- */
   var PRESETS = {
@@ -80,6 +82,48 @@
         ],
         links: [{ from: 'alb', to: 'app', port: 8080 }, { from: 'app', to: 'proddb', port: 5432 }]
       }
+    },
+    azure: {
+      title: 'Azure Blob to Key Vault Escalation',
+      data: {
+        name: 'Azure Blob to Key Vault Escalation',
+        provider: 'azure',
+        nodes: [
+          { id: 'blob', type: 'azure-blob', label: 'public-blob-container', provider: 'azure', publicAccess: 'blob', contains: ['vm'] },
+          { id: 'vm', type: 'azure-vm', label: 'vm-managed-identity', provider: 'azure', identity: 'mi' },
+          { id: 'mi', type: 'azure-identity', label: 'app-managed-identity', provider: 'azure' },
+          { id: 'kv', type: 'keyvault', label: 'prod-kv-secrets', provider: 'azure', arn: '/subscriptions/0000/resourceGroups/prod/providers/Microsoft.KeyVault/vaults/prod-kv-secrets', crownJewel: true }
+        ],
+        securityGroups: [],
+        iamPolicies: [],
+        roleAssignments: [
+          { principal: 'mi', role: 'Contributor', scope: 'kv' }
+        ],
+        links: []
+      }
+    },
+    eks: {
+      title: 'Kubernetes EKS Pod Escape to AWS Admin',
+      data: {
+        name: 'Kubernetes EKS Pod Escape to AWS Admin',
+        provider: 'k8s',
+        nodes: [
+          { id: 'ingress', type: 'k8s-ingress', label: 'ingress-nginx', provider: 'k8s', sg: 'sg-ingress' },
+          { id: 'pod', type: 'k8s-pod', label: 'compromised-pod', provider: 'k8s', sg: 'sg-pod', serviceAccount: 'sa' },
+          { id: 'sa', type: 'k8s-sa', label: 'irsa-serviceaccount', provider: 'k8s', arn: 'arn:aws:iam::111122223333:role/eks-irsa-role' },
+          { id: 'org-admin', type: 'role', label: 'OrganizationAdmin', provider: 'aws', privileged: true, crownJewel: true, arn: 'arn:aws:iam::111122223333:role/OrganizationAdmin' }
+        ],
+        securityGroups: [
+          { id: 'sg-ingress', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-pod', ingress: [{ port: 8080, source: 'sg-ingress' }] }
+        ],
+        iamPolicies: [
+          { role: 'sa', statements: [
+            { Effect: 'Allow', Action: 'iam:AttachRolePolicy', Resource: 'arn:aws:iam::111122223333:role/OrganizationAdmin' }
+          ] }
+        ],
+        links: [{ from: 'ingress', to: 'pod', port: 8080 }]
+      }
     }
   };
 
@@ -139,7 +183,7 @@
       ids[n.id] = true;
       if (!n.type) return 'nodes[' + i + '] needs a "type".';
     }
-    var lists = ['securityGroups', 'iamPolicies', 'links'];
+    var lists = ['securityGroups', 'iamPolicies', 'links', 'roleAssignments'];
     for (var k = 0; k < lists.length; k++) {
       if (d[lists[k]] !== undefined && !Array.isArray(d[lists[k]])) return '"' + lists[k] + '" must be an array.';
     }
@@ -150,6 +194,11 @@
     var pol = d.iamPolicies || [];
     for (var p = 0; p < pol.length; p++) {
       if (!ids[pol[p].role]) return 'iamPolicies[' + p + '] references unknown role "' + pol[p].role + '".';
+    }
+    var ras = d.roleAssignments || [];
+    for (var r = 0; r < ras.length; r++) {
+      if (!ras[r] || !ids[ras[r].principal]) return 'roleAssignments[' + r + '] references unknown principal "' + (ras[r] && ras[r].principal) + '".';
+      if (!ras[r].role || !ras[r].scope) return 'roleAssignments[' + r + '] needs "role" and "scope".';
     }
     return null;
   }
@@ -184,16 +233,22 @@
           add('internet', n.id, 'open-sg', 'tcp/' + r.port + ' 0.0.0.0/0', admin || dbp ? 20 : 12, { sgId: g.id, port: r.port });
         }
       });
+      if (n.type === 'azure-blob' && (n.publicAccess === 'blob' || n.publicAccess === 'container')) add('internet', n.id, 'public-blob', 'anonymous blob read', 16);
       // Workload -> role credentials
       if (n.role && byId[n.role]) add(n.id, n.role, 'assume', 'instance creds', 10);
+      if (n.identity && byId[n.identity]) add(n.id, n.identity, 'assume', 'managed identity token', 10);
+      if (n.serviceAccount && byId[n.serviceAccount]) add(n.id, n.serviceAccount, 'irsa', 'IRSA token', 12);
       // Credentials stored in objects
       arr(n.contains).forEach(function (r) { if (byId[r]) add(n.id, r, 'leaked-creds', 'creds in objects', 16); });
     });
 
     // IAM derived edges
-    nodes.filter(function (n) { return n.type === 'role'; }).forEach(function (r) {
+    nodes.filter(function (n) { return n.type === 'role' || n.type === 'k8s-sa'; }).forEach(function (r) {
       nodes.forEach(function (t) {
         if (t.id === r.id || t.id === 'internet') return;
+        if (t.type === 'role' && t.privileged && iamAllows(pol, r.id, 'iam:AttachRolePolicy', t)) {
+          add(r.id, t.id, 'attach-policy', 'iam:AttachRolePolicy', wildcardUse(pol, r.id, 'iam:AttachRolePolicy', t) ? 26 : 22);
+        }
         if (t.type === 'role' && t.privileged && iamAllows(pol, r.id, 'iam:PassRole', t)) {
           var wild = wildcardUse(pol, r.id, 'iam:PassRole', t);
           add(r.id, t.id, 'passrole', wild ? 'iam:PassRole on *' : 'iam:PassRole', wild ? 24 : 18);
@@ -204,6 +259,18 @@
         } else if (t.type === 's3' && iamAllows(pol, r.id, 's3:GetObject', t)) {
           add(r.id, t.id, 'iam-data', 's3:GetObject', 14);
         }
+      });
+    });
+
+    // Azure RBAC role assignments: principal -> scoped resource
+    var RBAC_STRONG = ['Owner', 'Contributor', 'Key Vault Administrator'];
+    var RBAC_GRANTING = RBAC_STRONG.concat(['Key Vault Secrets User', 'Key Vault Secrets Officer', 'Key Vault Reader']);
+    arr(d.roleAssignments).forEach(function (ra) {
+      if (!byId[ra.principal] || RBAC_GRANTING.indexOf(ra.role) < 0) return;
+      nodes.forEach(function (t) {
+        if (t.id === ra.principal || t.id === 'internet' || t.type !== 'keyvault') return;
+        if (!(ra.scope === t.id || ra.scope === '*' || (t.arn && globMatch(ra.scope, t.arn)))) return;
+        add(ra.principal, t.id, 'rbac', ra.role + ' (Azure RBAC)', RBAC_STRONG.indexOf(ra.role) >= 0 ? 22 : 16, { role: ra.role, scope: ra.scope, principal: ra.principal });
       });
     });
 
@@ -221,7 +288,10 @@
       add(l.from, l.to, 'network', 'tcp/' + (l.port === undefined ? '*' : l.port) + (broad ? ' (broad CIDR)' : ''), broad ? 16 : 12, { sgId: g.id, port: l.port, broad: broad });
     });
 
-    return { nodes: nodes, edges: edges, byId: byId };
+    var provider = d.provider;
+    if (!provider) provider = nodes.some(function (n) { return n.provider === 'azure' || /^(azure|keyvault)/.test(n.type); }) ? 'azure'
+      : nodes.some(function (n) { return n.provider === 'k8s' || /^k8s/.test(n.type); }) ? 'k8s' : 'aws';
+    return { nodes: nodes, edges: edges, byId: byId, name: d.name || 'Untitled architecture', provider: provider };
   }
 
   /* ---------- analysis ---------- */
@@ -260,7 +330,115 @@
     var base = findPaths(graph, {});
     var vuln = {};
     base.forEach(function (p) { p.forEach(function (e) { vuln[e.id] = true; }); });
-    return { paths: paths, hot: hot, vuln: vuln, score: score };
+    return { paths: paths, hot: hot, vuln: vuln, score: score, choke: chokePoints(graph, paths) };
+  }
+
+  /* Betweenness style choke points over the open attack paths. */
+  function chokePoints(graph, paths) {
+    var nodeCount = {}, edgeCount = {};
+    paths.forEach(function (p) {
+      var seen = {};
+      p.forEach(function (e, i) {
+        edgeCount[e.id] = (edgeCount[e.id] || 0) + 1;
+        var n = graph.byId[e.to];
+        if (i < p.length - 1 && n && !n.crownJewel && n.type !== 'internet' && !seen[n.id]) {
+          seen[n.id] = true; nodeCount[n.id] = (nodeCount[n.id] || 0) + 1;
+        }
+      });
+    });
+    var total = paths.length;
+    var nodes = Object.keys(nodeCount).map(function (id) {
+      return { id: id, label: graph.byId[id].label, count: nodeCount[id], betweenness: Math.round(100 * nodeCount[id] / total) / 100, critical: false, pathsEliminated: nodeCount[id] };
+    }).sort(function (a, b) { return b.count - a.count || (a.id < b.id ? -1 : 1); });
+    var max = nodes.length ? nodes[0].count : 0;
+    nodes.forEach(function (n) { n.critical = max > 0 && n.count === max; });
+    var edges = Object.keys(edgeCount).map(function (id) { return { id: id, count: edgeCount[id] }; })
+      .sort(function (a, b) { return b.count - a.count || (a.id < b.id ? -1 : 1); });
+    return { nodes: nodes, edges: edges, top: nodes.filter(function (n) { return n.critical; }).map(function (n) { return n.id; }), totalPaths: total };
+  }
+
+  /* ---------- path metadata ---------- */
+  var DATA_CLASS = { rds: 'Relational customer data', s3: 'Object storage data', keyvault: 'Secrets, keys and certificates', role: 'Administrative control plane', 'azure-blob': 'Object storage data' };
+
+  function describePath(path, graph) {
+    var sum = 0, wildcard = false;
+    path.forEach(function (e) { sum += e.weight; if (/wildcard|on \*/.test(e.label)) wildcard = true; });
+    var first = path[0];
+    var openFirst = !!first && first.from === 'internet';
+    var rating = sum >= 70 || (wildcard && sum >= 55) ? 'Critical' : sum >= 50 ? 'High' : sum >= 30 ? 'Medium' : 'Low';
+    if (!openFirst && rating !== 'Low') rating = rating === 'Critical' ? 'High' : rating === 'High' ? 'Medium' : 'Low';
+    var last = graph.byId[path[path.length - 1].to];
+    return {
+      hopCount: path.length, weightSum: sum, exploitability: rating, openToInternet: openFirst, wildcard: wildcard,
+      blastRadius: { crownJewel: last.label, crownJewelId: last.id, nodesCompromised: path.length, dataClass: last.dataClass || DATA_CLASS[last.type] || 'Sensitive data' }
+    };
+  }
+
+  /* ---------- MITRE ATT&CK (Cloud matrix / Enterprise) ---------- */
+  var MITRE = {
+    'T1530': { id: 'T1530', name: 'Data from Cloud Storage', tactic: 'Collection' },
+    'T1552.005': { id: 'T1552.005', name: 'Unsecured Credentials: Cloud Instance Metadata API', tactic: 'Credential Access' },
+    'T1552.001': { id: 'T1552.001', name: 'Unsecured Credentials: Credentials In Files', tactic: 'Credential Access' },
+    'T1078.004': { id: 'T1078.004', name: 'Valid Accounts: Cloud Accounts', tactic: 'Initial Access, Persistence, Privilege Escalation, Defense Evasion' },
+    'T1098.003': { id: 'T1098.003', name: 'Account Manipulation: Additional Cloud Roles', tactic: 'Persistence, Privilege Escalation' },
+    'T1190': { id: 'T1190', name: 'Exploit Public-Facing Application', tactic: 'Initial Access' },
+    'T1133': { id: 'T1133', name: 'External Remote Services', tactic: 'Initial Access, Persistence' },
+    'T1021': { id: 'T1021', name: 'Remote Services', tactic: 'Lateral Movement' },
+    'T1555.006': { id: 'T1555.006', name: 'Credentials from Password Stores: Cloud Secrets Management Stores', tactic: 'Credential Access' }
+  };
+
+  function mitreIds(edge, graph) {
+    var to = graph.byId[edge.to];
+    switch (edge.kind) {
+      case 'public-s3': case 'public-blob': return ['T1530'];
+      case 'leaked-creds': return ['T1552.001', 'T1078.004'];
+      case 'assume': return ['T1552.005', 'T1078.004'];
+      case 'assume-role': case 'irsa': return ['T1078.004'];
+      case 'passrole': return ['T1078.004', 'T1098.003'];
+      case 'attach-policy': return ['T1098.003'];
+      case 'open-sg': return [22, 3389].indexOf(Number(edge.port)) >= 0 ? ['T1133'] : ['T1190'];
+      case 'network': return ['T1021'];
+      case 'iam-data': return to && to.type === 's3' ? ['T1530'] : ['T1078.004'];
+      case 'rbac': return ['T1555.006', 'T1078.004'];
+    }
+    return [];
+  }
+
+  function mitreFor(edge, graph) { return mitreIds(edge, graph).map(function (id) { return MITRE[id]; }); }
+
+  /* ---------- compliance mapping ---------- */
+  var CIS_AWS = 'CIS AWS Foundations', CIS_AZ = 'CIS Azure Foundations', CIS_EKS = 'CIS Amazon EKS', NIST = 'NIST SP 800-53', SOC2 = 'SOC 2 Type II';
+  function C(f, c, t) { return { framework: f, control: c, title: t }; }
+  var COMPLIANCE = {
+    'public-s3': [C(CIS_AWS, '2.1.4', 'Ensure S3 Block Public Access is enabled'), C(NIST, 'AC-3', 'Access Enforcement'), C(NIST, 'SC-7', 'Boundary Protection'), C(SOC2, 'CC6.1', 'Logical access security')],
+    'public-blob': [C(CIS_AZ, '3.7', 'Ensure public access level is disabled for storage containers'), C(NIST, 'AC-3', 'Access Enforcement'), C(NIST, 'SC-7', 'Boundary Protection'), C(SOC2, 'CC6.1', 'Logical access security')],
+    'open-sg': [C(CIS_AWS, '5.2', 'No security group allows ingress from 0.0.0.0/0 to remote server administration ports'), C(NIST, 'SC-7', 'Boundary Protection'), C(SOC2, 'CC6.6', 'Boundary protection against external threats')],
+    'network': [C(NIST, 'SC-7', 'Boundary Protection'), C(SOC2, 'CC6.6', 'Boundary protection against external threats')],
+    'leaked-creds': [C(CIS_AWS, '1.14', 'Ensure access keys are rotated every 90 days or less'), C(NIST, 'IA-5', 'Authenticator Management'), C(NIST, 'SC-12', 'Cryptographic Key Establishment and Management'), C(SOC2, 'CC6.1', 'Logical access security')],
+    'assume': [C(CIS_AWS, '5.6', 'Ensure EC2 Metadata Service only allows IMDSv2'), C(NIST, 'AC-6', 'Least Privilege'), C(SOC2, 'CC6.3', 'Role based access and least privilege')],
+    'passrole': [C(CIS_AWS, '1.16', 'Ensure IAM policies that allow full *:* administrative privileges are not attached'), C(NIST, 'AC-6', 'Least Privilege'), C(SOC2, 'CC6.3', 'Role based access and least privilege')],
+    'assume-role': [C(NIST, 'AC-6', 'Least Privilege'), C(NIST, 'AC-2', 'Account Management'), C(SOC2, 'CC6.3', 'Role based access and least privilege')],
+    'iam-data': [C(CIS_AWS, '1.16', 'Ensure IAM policies that allow full *:* administrative privileges are not attached'), C(NIST, 'AC-6', 'Least Privilege'), C(SOC2, 'CC6.3', 'Role based access and least privilege')],
+    'attach-policy': [C(CIS_AWS, '1.16', 'Ensure IAM policies that allow full *:* administrative privileges are not attached'), C(NIST, 'AC-6', 'Least Privilege'), C(SOC2, 'CC6.3', 'Role based access and least privilege'), C(SOC2, 'CC7.1', 'Detection of configuration changes')],
+    'irsa': [C(CIS_EKS, '4.1.5', 'Ensure default service accounts are not actively used'), C(NIST, 'AC-6', 'Least Privilege'), C(SOC2, 'CC6.3', 'Role based access and least privilege')],
+    'rbac': [C(CIS_AZ, '8.5', 'Enable role based access control for Azure Key Vault'), C(NIST, 'AC-6', 'Least Privilege'), C(NIST, 'SC-12', 'Cryptographic Key Establishment and Management'), C(SOC2, 'CC6.3', 'Role based access and least privilege')]
+  };
+
+  function mapCompliance(graph, analysis, severed) {
+    severed = severed || {};
+    var out = {}, order = [];
+    graph.edges.forEach(function (e) {
+      if (!analysis.vuln[e.id]) return;
+      (COMPLIANCE[e.kind] || []).forEach(function (c) {
+        var key = c.framework + '|' + c.control;
+        if (!out[key]) { out[key] = { framework: c.framework, control: c.control, title: c.title, status: 'REMEDIATED', edges: [] }; order.push(key); }
+        out[key].edges.push(e.id);
+        if (!severed[e.id]) out[key].status = 'GAP';
+      });
+    });
+    return order.map(function (k) { return out[k]; }).sort(function (a, b) {
+      return a.framework < b.framework ? -1 : a.framework > b.framework ? 1 : a.control < b.control ? -1 : a.control > b.control ? 1 : 0;
+    });
   }
 
   /* ---------- hardened fixes ---------- */
@@ -298,8 +476,212 @@
           RevokeSecurityGroupIngress: edge.broad ? [{ IpProtocol: 'tcp', Note: 'Remove CIDR based rules' }] : [],
           AuthorizeSecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: Number(edge.port) || 0, ToPort: Number(edge.port) || 0, UserIdGroupPairs: [{ GroupId: from.sg || 'sg-upstream' }] }],
           Note: 'Add a NACL deny and VPC endpoint policy to isolate the data tier.' };
+      case 'public-blob':
+        return { Description: 'Disable anonymous access on container ' + to.label, Container: to.label, properties: { publicAccess: 'None' },
+          StorageAccount: { allowBlobPublicAccess: false }, Note: 'Use SAS tokens or Entra ID auth for legitimate readers.' };
+      case 'irsa':
+        return { Description: 'Stop token theft from ' + from.label, ServiceAccount: { automountServiceAccountToken: false },
+          TrustPolicyCondition: { StringEquals: { 'oidc.eks.REGION.amazonaws.com/id/CLUSTER:sub': 'system:serviceaccount:NAMESPACE:' + to.label, 'oidc.eks.REGION.amazonaws.com/id/CLUSTER:aud': 'sts.amazonaws.com' } },
+          Note: 'Bind one narrowly scoped role per service account and enforce Pod Security Standards (restricted).' };
+      case 'attach-policy':
+        return { Description: 'Deny iam:AttachRolePolicy on ' + to.label + ' and cap ' + from.label + ' with a permissions boundary', Policy: { Version: '2012-10-17', Statement: [
+          { Effect: 'Deny', Action: ['iam:AttachRolePolicy', 'iam:PutRolePolicy', 'iam:UpdateAssumeRolePolicy'], Resource: to.arn || 'arn:aws:iam::ACCOUNT:role/admin-role' }] },
+          PermissionsBoundary: 'arn:aws:iam::ACCOUNT:policy/workload-boundary' };
+      case 'rbac':
+        return { Description: 'Replace ' + edge.role + ' with a scoped data-plane role on ' + to.label, RoleDefinition: { Name: 'Key Vault Secret Reader (scoped)', IsCustom: true, Actions: [],
+          DataActions: ['Microsoft.KeyVault/vaults/secrets/getSecret/action'], AssignableScopes: [to.arn || edge.scope] },
+          RemoveAssignment: { principal: from.label, role: edge.role, scope: to.arn || edge.scope }, Note: 'Prefer Key Vault firewall plus private endpoints.' };
     }
     return { Description: 'Review this edge' };
+  }
+
+  /* ---------- 3-format remediation: Cloud Policy JSON, Terraform HCL, CLI ---------- */
+  function tfName(s) { return String(s).replace(/[^a-zA-Z0-9_]/g, '_'); }
+  function shq(o) { return "'" + JSON.stringify(o) + "'"; }
+  function pj(o) { return JSON.stringify(o, null, 2); }
+
+  function remediateEdge(edge, graph) {
+    var to = graph.byId[edge.to], from = graph.byId[edge.from];
+    var f = fixFor(edge, graph), tn = tfName(to.id), fn = tfName(from.id), port = Number(edge.port) || 0;
+    var tf = '', cli = '';
+    switch (edge.kind) {
+      case 'open-sg':
+        tf = '# Remove the 0.0.0.0/0 rule from ' + edge.sgId + ' and admit only the load balancer\nresource "aws_vpc_security_group_ingress_rule" "' + tn + '_from_lb" {\n  security_group_id            = "' + edge.sgId + '"\n  referenced_security_group_id = "sg-load-balancer"\n  ip_protocol                  = "tcp"\n  from_port                    = ' + port + '\n  to_port                      = ' + port + '\n}\n';
+        cli = 'aws ec2 revoke-security-group-ingress --group-id ' + edge.sgId + ' --protocol tcp --port ' + port + ' --cidr 0.0.0.0/0';
+        break;
+      case 'network':
+        tf = 'resource "aws_vpc_security_group_ingress_rule" "' + tn + '_from_' + fn + '" {\n  security_group_id            = "' + edge.sgId + '"\n  referenced_security_group_id = "' + (from.sg || 'sg-upstream') + '"\n  ip_protocol                  = "tcp"\n  from_port                    = ' + port + '\n  to_port                      = ' + port + '\n}\n';
+        cli = 'aws ec2 revoke-security-group-ingress --group-id ' + edge.sgId + ' --protocol tcp --port ' + port + ' --cidr 10.0.0.0/16\naws ec2 authorize-security-group-ingress --group-id ' + edge.sgId + ' --protocol tcp --port ' + port + ' --source-group ' + (from.sg || 'sg-upstream');
+        break;
+      case 'public-s3':
+        tf = 'resource "aws_s3_bucket_public_access_block" "' + tn + '" {\n  bucket                  = "' + to.label + '"\n  block_public_acls       = true\n  ignore_public_acls      = true\n  block_public_policy     = true\n  restrict_public_buckets = true\n}\n';
+        cli = 'aws s3api put-public-access-block --bucket ' + to.label + ' --public-access-block-configuration BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true';
+        break;
+      case 'leaked-creds':
+        tf = 'resource "aws_secretsmanager_secret" "' + tfName(to.id) + '_credentials" {\n  name        = "' + to.label + '/credentials"\n  description = "Replaces credentials stored in ' + from.label + '"\n}\n\nresource "aws_s3_bucket_policy" "' + fn + '_deny_secrets" {\n  bucket = "' + from.label + '"\n  policy = jsonencode(' + pj(f.BucketPolicyAddStatement ? { Version: '2012-10-17', Statement: [f.BucketPolicyAddStatement] } : {}) + ')\n}\n';
+        cli = 'aws s3 rm s3://' + from.label + '/secrets/ --recursive\naws iam list-access-keys --user-name ' + to.label + '\naws iam update-access-key --user-name ' + to.label + ' --access-key-id AKIAEXAMPLEKEYID --status Inactive';
+        break;
+      case 'assume':
+        tf = 'resource "aws_launch_template" "' + fn + '_imdsv2" {\n  name = "' + from.label + '-imdsv2"\n  metadata_options {\n    http_endpoint               = "enabled"\n    http_tokens                 = "required"\n    http_put_response_hop_limit = 1\n  }\n}\n';
+        cli = 'aws ec2 modify-instance-metadata-options --instance-id i-0123456789abcdef0 --http-tokens required --http-put-response-hop-limit 1 --http-endpoint enabled';
+        if (to.type === 'azure-identity') {
+          tf = 'resource "azurerm_user_assigned_identity" "' + tn + '_scoped" {\n  name                = "' + to.label + '-scoped"\n  resource_group_name = "prod"\n  location            = "eastus"\n}\n';
+          cli = 'az vm identity remove --name ' + from.label + ' --resource-group prod --identities ' + to.label;
+        }
+        break;
+      case 'passrole':
+        tf = 'resource "aws_iam_policy" "' + fn + '_scoped_passrole" {\n  name   = "' + from.label + '-scoped-passrole"\n  policy = jsonencode(' + pj(f.Policy) + ')\n}\n';
+        cli = 'aws iam put-role-policy --role-name ' + from.label + ' --policy-name DenyPassRoleAdmin --policy-document ' + shq({ Version: '2012-10-17', Statement: [{ Effect: 'Deny', Action: 'iam:PassRole', Resource: to.arn || '*' }] });
+        break;
+      case 'assume-role':
+        tf = 'resource "aws_iam_role" "' + tn + '" {\n  name               = "' + to.label + '"\n  assume_role_policy = jsonencode(' + pj(f.AssumeRolePolicyDocument) + ')\n}\n';
+        cli = 'aws iam update-assume-role-policy --role-name ' + to.label + ' --policy-document ' + shq(f.AssumeRolePolicyDocument);
+        break;
+      case 'iam-data':
+        tf = 'resource "aws_iam_policy" "' + fn + '_least_privilege_' + tn + '" {\n  name   = "' + from.label + '-least-privilege"\n  policy = jsonencode(' + pj(f.Policy) + ')\n}\n';
+        cli = 'aws iam put-role-policy --role-name ' + from.label + ' --policy-name LeastPrivilegeData --policy-document ' + shq(f.Policy);
+        break;
+      case 'public-blob':
+        tf = 'resource "azurerm_storage_container" "' + tn + '" {\n  name                  = "' + to.label + '"\n  storage_account_name  = "STORAGE_ACCOUNT"\n  container_access_type = "private"\n}\n';
+        cli = 'az storage container set-permission --name ' + to.label + ' --account-name STORAGE_ACCOUNT --public-access off\naz storage account update --name STORAGE_ACCOUNT --allow-blob-public-access false';
+        break;
+      case 'rbac':
+        tf = 'resource "azurerm_role_definition" "' + tn + '_secret_reader" {\n  name        = "Key Vault Secret Reader (scoped)"\n  scope       = "' + (to.arn || edge.scope) + '"\n  description = "Replaces ' + edge.role + ' for ' + from.label + '"\n  permissions {\n    actions      = []\n    data_actions = ["Microsoft.KeyVault/vaults/secrets/getSecret/action"]\n  }\n  assignable_scopes = ["' + (to.arn || edge.scope) + '"]\n}\n';
+        cli = 'az role assignment delete --assignee ' + from.label + ' --role "' + edge.role + '" --scope ' + (to.arn || edge.scope);
+        break;
+      case 'irsa':
+        tf = 'resource "kubernetes_service_account_v1" "' + tn + '" {\n  metadata {\n    name      = "' + to.label + '"\n    namespace = "default"\n  }\n  automount_service_account_token = false\n}\n';
+        cli = 'kubectl patch serviceaccount ' + to.label + ' -p \'{"automountServiceAccountToken": false}\'\nkubectl delete pod ' + from.label + ' --grace-period=0 --force';
+        break;
+      case 'attach-policy':
+        tf = 'resource "aws_iam_policy" "' + fn + '_deny_attach" {\n  name   = "' + from.label + '-deny-attach-role-policy"\n  policy = jsonencode(' + pj(f.Policy) + ')\n}\n\nresource "aws_iam_role_policy_attachment" "' + fn + '_deny_attach" {\n  role       = "' + from.label + '"\n  policy_arn = aws_iam_policy.' + fn + '_deny_attach.arn\n}\n';
+        cli = 'aws iam put-role-policy --role-name ' + from.label + ' --policy-name DenyAttachRolePolicy --policy-document ' + shq(f.Policy) + '\naws iam detach-role-policy --role-name ' + to.label + ' --policy-arn arn:aws:iam::aws:policy/AdministratorAccess';
+        break;
+      default:
+        tf = '# No Terraform template for edge kind ' + edge.kind + '\n';
+        cli = '# Review ' + edge.id;
+    }
+    return { json: pj(f), terraform: tf, cli: cli };
+  }
+
+  /* Edge or node. For nodes, concatenates exploitable edges (all incident edges when no analysis is given). */
+  function remediation(target, graph, analysis) {
+    if (target && target.kind) return remediateEdge(target, graph);
+    var edges = graph.edges.filter(function (e) {
+      return (e.from === target.id || e.to === target.id) && (!analysis || analysis.vuln[e.id]);
+    });
+    var parts = edges.map(function (e) { return { e: e, r: remediateEdge(e, graph) }; });
+    function join(key, c) { return parts.map(function (p) { return c + ' ' + p.e.from + ' -> ' + p.e.to + ' (' + p.e.kind + ')\n' + p.r[key]; }).join('\n'); }
+    return { json: pj({ Description: 'Fixes for ' + target.label, Fixes: parts.map(function (p) { return { Edge: p.e.from + ' -> ' + p.e.to, Fix: JSON.parse(p.r.json) }; }) }), terraform: join('terraform', '#'), cli: join('cli', '#') };
+  }
+
+  /* ---------- attack simulation events ---------- */
+  var SIM = {
+    'public-s3': { name: 's3:ListObjects', mitre: 'T1530', cli: function (e, f, t) { return 'aws s3 ls s3://' + t.label + ' --no-sign-request'; } },
+    'public-blob': { name: 'ListBlobs', mitre: 'T1530', cli: function (e, f, t) { return 'az storage blob list --container-name ' + t.label + ' --account-name STORAGE_ACCOUNT --auth-mode login'; } },
+    'leaked-creds': { name: 's3:GetObject', mitre: 'T1552.001', cli: function (e, f, t) { return 'aws s3 cp s3://' + f.label + '/secrets/credentials.json - '; } },
+    'assume': { name: 'sts:AssumeRole', mitre: 'T1552.005', cli: function (e, f, t) { return t.type === 'azure-identity' ? 'curl -H Metadata:true "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://vault.azure.net"' : 'curl http://169.254.169.254/latest/meta-data/iam/security-credentials/' + t.label; } },
+    'assume-role': { name: 'sts:AssumeRole', mitre: 'T1078.004', cli: function (e, f, t) { return 'aws sts assume-role --role-arn ' + (t.arn || 'arn:aws:iam::ACCOUNT:role/' + t.label) + ' --role-session-name pentest'; } },
+    'passrole': { name: 'iam:PassRole', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws ec2 run-instances --image-id ami-0abcdef1234567890 --instance-type t3.micro --iam-instance-profile Name=' + t.label; } },
+    'attach-policy': { name: 'AttachRolePolicy', mitre: 'T1098.003', cli: function (e, f, t) { return 'aws iam attach-role-policy --role-name ' + t.label + ' --policy-arn arn:aws:iam::aws:policy/AdministratorAccess'; } },
+    'iam-data': { name: null, mitre: 'T1530', cli: function (e, f, t) { return t.type === 's3' ? 'aws s3 sync s3://' + t.label + ' ./loot' : 'aws rds generate-db-auth-token --hostname ' + t.label + ' --port 5432 --username app'; } },
+    'open-sg': { name: 'ConnectionAccepted', mitre: 'T1190', cli: function (e, f, t) { return 'nmap -Pn -p ' + (Number(e.port) || 443) + ' ' + t.label; } },
+    'network': { name: 'ConnectionAccepted', mitre: 'T1021', cli: function (e, f, t) { return 'nc -zv ' + t.label + ' ' + (Number(e.port) || 0); } },
+    'irsa': { name: 'create serviceaccounts/token', mitre: 'T1078.004', cli: function (e, f, t) { return 'kubectl exec ' + f.label + ' -- cat /var/run/secrets/eks.amazonaws.com/serviceaccount/token'; } },
+    'rbac': { name: 'GetSecretValue', mitre: 'T1555.006', cli: function (e, f, t) { return 'az keyvault secret list --vault-name ' + t.label + '\naz keyvault secret show --vault-name ' + t.label + ' --name db-password'; } }
+  };
+
+  function simulationSource(edge, from, to) {
+    var cloudOnly = ['attach-policy', 'passrole', 'assume-role', 'iam-data'].indexOf(edge.kind) >= 0;
+    var azure = /^(azure|keyvault)/.test(from.type + '') || /^(azure|keyvault)/.test(to.type + '');
+    var k8s = /^k8s/.test(to.type + '') || edge.kind === 'irsa';
+    if (azure) return 'Azure Activity';
+    if (cloudOnly || !k8s) return 'CloudTrail';
+    return 'K8s Audit';
+  }
+
+  function simulationEvents(path, graph) {
+    return path.map(function (e, i) {
+      var from = graph.byId[e.from], to = graph.byId[e.to], m = SIM[e.kind] || { name: 'Unknown', mitre: '', cli: function () { return '# n/a'; } };
+      var source = simulationSource(e, from, to);
+      var name = m.name || (to.type === 's3' ? 's3:GetObject' : 'rds-db:connect');
+      var now = '2025-01-01T00:' + (i < 10 ? '0' + i : i) + ':00Z';
+      var actor = from.id === 'internet' ? 'anonymous' : from.label;
+      var json;
+      if (source === 'CloudTrail') {
+        json = { eventVersion: '1.08', eventTime: now, eventSource: (name.split(':')[0] || 'aws') + '.amazonaws.com', eventName: name.replace(/^[a-z0-9-]+:/, ''), awsRegion: 'us-east-1',
+          sourceIPAddress: from.id === 'internet' ? '203.0.113.50' : '10.0.1.25', userIdentity: { type: from.id === 'internet' ? 'Anonymous' : 'AssumedRole', principalId: actor },
+          requestParameters: { resource: to.arn || to.label }, readOnly: /^(List|Get)/.test(name.replace(/^[a-z0-9-]+:/, '')) };
+      } else if (source === 'Azure Activity') {
+        json = { time: now, operationName: name, category: e.kind === 'rbac' ? 'Administrative' : 'Authorization', resourceId: to.arn || to.label,
+          caller: actor, callerIpAddress: from.id === 'internet' ? '203.0.113.50' : '10.1.0.4', level: 'Informational', resultType: 'Success' };
+      } else {
+        json = { kind: 'Event', apiVersion: 'audit.k8s.io/v1', level: 'RequestResponse', stage: 'ResponseComplete', requestReceivedTimestamp: now,
+          verb: 'create', user: { username: 'system:serviceaccount:default:' + actor }, objectRef: { resource: 'serviceaccounts', subresource: 'token', name: to.label },
+          sourceIPs: ['10.0.2.17'], responseStatus: { code: 201 } };
+      }
+      return { hop: i + 1, from: from.label, to: to.label, edge: e.id, mitre: m.mitre, source: source, eventName: name, json: json, cli: m.cli(e, from, to) };
+    });
+  }
+
+  /* ---------- reports ---------- */
+  function reportModel(state) {
+    var g = state.graph, severed = state.severed || {};
+    var cur = analyze(g, severed), init = analyze(g, {});
+    var comp = mapCompliance(g, init, severed);
+    var findings = g.edges.filter(function (e) { return init.vuln[e.id]; }).map(function (e) {
+      return { id: e.id, kind: e.kind, from: g.byId[e.from].label, to: g.byId[e.to].label, label: e.label, weight: e.weight,
+        status: severed[e.id] ? 'REMEDIATED' : 'OPEN', mitre: mitreFor(e, g), remediation: remediateEdge(e, g) };
+    });
+    return { g: g, severed: severed, cur: cur, init: init, comp: comp, findings: findings };
+  }
+
+  function pathLabels(p, g) { return ['Internet'].concat(p.map(function (e) { return g.byId[e.to].label; })); }
+
+  function buildAuditFindings(state) {
+    var m = reportModel(state), g = m.g;
+    return {
+      metadata: { tool: 'BlastRadius CSPM', name: g.name, provider: g.provider, preset: state.presetKey || 'custom', generatedAt: state.generatedAt || new Date().toISOString(), nodeCount: g.nodes.length, edgeCount: g.edges.length },
+      initialScore: m.init.score, currentScore: m.cur.score,
+      paths: m.cur.paths.map(function (p) { var d = describePath(p, g); return { route: pathLabels(p, g), hopCount: d.hopCount, exploitability: d.exploitability, blastRadius: d.blastRadius }; }),
+      chokePoints: m.cur.choke,
+      mitre: uniqueMitre(m.findings),
+      compliance: m.comp,
+      findings: m.findings
+    };
+  }
+
+  function uniqueMitre(findings) {
+    var seen = {}, out = [];
+    findings.forEach(function (f) { f.mitre.forEach(function (t) { if (!seen[t.id]) { seen[t.id] = true; out.push(t); } }); });
+    return out;
+  }
+
+  function buildExecutiveReport(state) {
+    var m = reportModel(state), g = m.g, L = [];
+    var gaps = m.comp.filter(function (c) { return c.status === 'GAP'; });
+    var worst = m.cur.paths.map(function (p) { return describePath(p, g); });
+    L.push('# BlastRadius Executive Security Report', '', '**Architecture:** ' + g.name + '  ', '**Provider:** ' + g.provider + '  ', '**Generated:** ' + (state.generatedAt || new Date().toISOString()), '');
+    L.push('## Executive Summary', '');
+    L.push('- Initial risk score: **' + m.init.score + '/100**', '- Current risk score: **' + m.cur.score + '/100**', '- Open attack paths: **' + m.cur.paths.length + '** (initially ' + m.init.paths.length + ')',
+      '- Compliance gaps: **' + gaps.length + '** of ' + m.comp.length + ' mapped controls');
+    if (m.cur.choke.top.length) L.push('- Critical choke point(s): ' + m.cur.choke.nodes.filter(function (n) { return n.critical; }).map(function (n) { return '**' + n.label + '** (severing removes ' + n.pathsEliminated + ' path' + (n.pathsEliminated === 1 ? '' : 's') + ')'; }).join(', '));
+    L.push('', '## Architecture Topology', '', '| Node | Type | Provider | Crown jewel |', '|---|---|---|---|');
+    g.nodes.forEach(function (n) { L.push('| ' + n.label + ' | ' + (TYPE_LABEL[n.type] || n.type) + ' | ' + (n.provider || g.provider) + ' | ' + (n.crownJewel ? 'yes' : 'no') + ' |'); });
+    L.push('', '| From | To | Technique | Detail | Weight |', '|---|---|---|---|---|');
+    g.edges.forEach(function (e) { L.push('| ' + g.byId[e.from].label + ' | ' + g.byId[e.to].label + ' | ' + e.kind + ' | ' + e.label + ' | ' + e.weight + ' |'); });
+    L.push('', '## Attack Paths', '');
+    if (!m.cur.paths.length) L.push('No route from the Internet to a crown jewel.');
+    m.cur.paths.slice(0, 20).forEach(function (p, i) { var d = worst[i]; L.push((i + 1) + '. ' + pathLabels(p, g).join(' > ') + ' (hops: ' + d.hopCount + ', exploitability: ' + d.exploitability + ', data: ' + d.blastRadius.dataClass + ')'); });
+    L.push('', '## MITRE ATT&CK Mapping', '', '| Technique | Name | Tactic |', '|---|---|---|');
+    uniqueMitre(m.findings).forEach(function (t) { L.push('| ' + t.id + ' | ' + t.name + ' | ' + t.tactic + ' |'); });
+    L.push('', '## Compliance Gaps', '', '| Framework | Control | Title | Status |', '|---|---|---|---|');
+    m.comp.forEach(function (c) { L.push('| ' + c.framework + ' | ' + c.control + ' | ' + c.title + ' | ' + c.status + ' |'); });
+    L.push('', '## Remediation', '');
+    m.findings.forEach(function (f) {
+      L.push('### ' + f.from + ' -> ' + f.to + ' (' + f.kind + ', ' + f.status + ')', '', 'Terraform:', '', '```hcl', f.remediation.terraform.replace(/\n$/, ''), '```', '', 'Policy JSON:', '', '```json', f.remediation.json, '```', '');
+    });
+    return L.join('\n');
   }
 
   function nodeFix(node, graph, analysis) {
@@ -329,7 +711,9 @@
     return pos;
   }
 
-  var api = { PRESETS: PRESETS, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL };
+  var api = { PRESETS: PRESETS, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
+    chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
+    simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
 
