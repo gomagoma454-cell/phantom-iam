@@ -445,13 +445,21 @@
   }
 
   /* ---------- hardened fixes ---------- */
+  /* 'all' (or -1) means every port and protocol: protocol -1 with no port range. */
+  function isAllPorts(port) { return port === 'all' || port === '-1' || port === -1; }
+  function sgRule(edge, extra) {
+    var o = isAllPorts(edge.port) ? { IpProtocol: '-1' } : { IpProtocol: 'tcp', FromPort: Number(edge.port) || 0, ToPort: Number(edge.port) || 0 };
+    for (var k in extra) o[k] = extra[k];
+    return o;
+  }
+
   function fixFor(edge, graph) {
     var to = graph.byId[edge.to], from = graph.byId[edge.from];
     switch (edge.kind) {
       case 'open-sg':
         return { Description: 'Remove public ingress; admit only the load balancer SG', SecurityGroup: edge.sgId,
-          RevokeSecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: Number(edge.port), ToPort: Number(edge.port), CidrIp: '0.0.0.0/0' }],
-          AuthorizeSecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: Number(edge.port), ToPort: Number(edge.port), UserIdGroupPairs: [{ GroupId: 'sg-load-balancer' }] }],
+          RevokeSecurityGroupIngress: [sgRule(edge, { CidrIp: '0.0.0.0/0' })],
+          AuthorizeSecurityGroupIngress: [sgRule(edge, { UserIdGroupPairs: [{ GroupId: 'sg-load-balancer' }] })],
           Note: 'Use SSM Session Manager instead of SSH/RDP.' };
       case 'public-s3':
         return { Description: 'Block all public access on ' + to.label, Bucket: to.label,
@@ -477,7 +485,7 @@
       case 'network':
         return { Description: 'Allow ' + to.label + ' only from the exact upstream SG', SecurityGroup: edge.sgId,
           RevokeSecurityGroupIngress: edge.broad ? [{ IpProtocol: 'tcp', Note: 'Remove CIDR based rules' }] : [],
-          AuthorizeSecurityGroupIngress: [{ IpProtocol: 'tcp', FromPort: Number(edge.port) || 0, ToPort: Number(edge.port) || 0, UserIdGroupPairs: [{ GroupId: from.sg || 'sg-upstream' }] }],
+          AuthorizeSecurityGroupIngress: [sgRule(edge, { UserIdGroupPairs: [{ GroupId: from.sg || 'sg-upstream' }] })],
           Note: 'Add a NACL deny and VPC endpoint policy to isolate the data tier.' };
       case 'public-blob':
         return { Description: 'Disable anonymous access on container ' + to.label, Container: to.label, properties: { publicAccess: 'None' },
@@ -506,15 +514,18 @@
   function remediateEdge(edge, graph) {
     var to = graph.byId[edge.to], from = graph.byId[edge.from];
     var f = fixFor(edge, graph), tn = tfName(to.id), fn = tfName(from.id), port = Number(edge.port) || 0;
+    var all = isAllPorts(edge.port);
+    var tfProto = all ? '  ip_protocol                  = "-1"\n' : '  ip_protocol                  = "tcp"\n  from_port                    = ' + port + '\n  to_port                      = ' + port + '\n';
+    var cliPort = all ? '--protocol all' : '--protocol tcp --port ' + port;
     var tf = '', cli = '';
     switch (edge.kind) {
       case 'open-sg':
-        tf = '# Remove the 0.0.0.0/0 rule from ' + edge.sgId + ' and admit only the load balancer\nresource "aws_vpc_security_group_ingress_rule" "' + tn + '_from_lb" {\n  security_group_id            = "' + edge.sgId + '"\n  referenced_security_group_id = "sg-load-balancer"\n  ip_protocol                  = "tcp"\n  from_port                    = ' + port + '\n  to_port                      = ' + port + '\n}\n';
-        cli = 'aws ec2 revoke-security-group-ingress --group-id ' + edge.sgId + ' --protocol tcp --port ' + port + ' --cidr 0.0.0.0/0';
+        tf = '# Remove the 0.0.0.0/0 rule from ' + edge.sgId + ' and admit only the load balancer\nresource "aws_vpc_security_group_ingress_rule" "' + tn + '_from_lb" {\n  security_group_id            = "' + edge.sgId + '"\n  referenced_security_group_id = "sg-load-balancer"\n' + tfProto + '}\n';
+        cli = 'aws ec2 revoke-security-group-ingress --group-id ' + edge.sgId + ' ' + cliPort + ' --cidr 0.0.0.0/0';
         break;
       case 'network':
-        tf = 'resource "aws_vpc_security_group_ingress_rule" "' + tn + '_from_' + fn + '" {\n  security_group_id            = "' + edge.sgId + '"\n  referenced_security_group_id = "' + (from.sg || 'sg-upstream') + '"\n  ip_protocol                  = "tcp"\n  from_port                    = ' + port + '\n  to_port                      = ' + port + '\n}\n';
-        cli = 'aws ec2 revoke-security-group-ingress --group-id ' + edge.sgId + ' --protocol tcp --port ' + port + ' --cidr 10.0.0.0/16\naws ec2 authorize-security-group-ingress --group-id ' + edge.sgId + ' --protocol tcp --port ' + port + ' --source-group ' + (from.sg || 'sg-upstream');
+        tf = 'resource "aws_vpc_security_group_ingress_rule" "' + tn + '_from_' + fn + '" {\n  security_group_id            = "' + edge.sgId + '"\n  referenced_security_group_id = "' + (from.sg || 'sg-upstream') + '"\n' + tfProto + '}\n';
+        cli = 'aws ec2 revoke-security-group-ingress --group-id ' + edge.sgId + ' ' + cliPort + ' --cidr 10.0.0.0/16\naws ec2 authorize-security-group-ingress --group-id ' + edge.sgId + ' ' + cliPort + ' --source-group ' + (from.sg || 'sg-upstream');
         break;
       case 'public-s3':
         tf = 'resource "aws_s3_bucket_public_access_block" "' + tn + '" {\n  bucket                  = "' + to.label + '"\n  block_public_acls       = true\n  ignore_public_acls      = true\n  block_public_policy     = true\n  restrict_public_buckets = true\n}\n';
@@ -1126,7 +1137,7 @@
   }
 
   function setupPan(svg) {
-    var pts = {}, drag = null, pinch = null;
+    var pts = {}, drag = null, pinch = null, MOVE_THRESHOLD = 5;
     function count() { return Object.keys(pts).length; }
     function dist() { var k = Object.keys(pts); return Math.sqrt(Math.pow(pts[k[0]].x - pts[k[1]].x, 2) + Math.pow(pts[k[0]].y - pts[k[1]].y, 2)); }
     function scale() {
@@ -1135,14 +1146,22 @@
       return VW / w > VH / h ? VW / w : VH / h; /* viewBox units per pixel under preserveAspectRatio meet */
     }
     function start(ev) {
-      pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY, sx: ev.clientX, sy: ev.clientY, captured: false };
       if (count() === 2) { drag = null; pinch = { d: dist() || 1 }; }
       else { drag = { x: ev.clientX, y: ev.clientY, vx: state.view.x, vy: state.view.y }; }
+    }
+    /* Capture lazily so a plain click still reaches the node or edge under the pointer. */
+    function maybeCapture(ev, p) {
+      if (p.captured) return;
+      if (Math.abs(ev.clientX - p.sx) < MOVE_THRESHOLD && Math.abs(ev.clientY - p.sy) < MOVE_THRESHOLD) return;
+      p.captured = true;
       if (svg.setPointerCapture && ev.pointerId !== undefined) { try { svg.setPointerCapture(ev.pointerId); } catch (err) { /* synthetic pointer */ } }
     }
     function move(ev) {
-      if (!pts[ev.pointerId]) return;
-      pts[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+      var p = pts[ev.pointerId];
+      if (!p) return;
+      p.x = ev.clientX; p.y = ev.clientY;
+      maybeCapture(ev, p);
       if (pinch && count() === 2) {
         var d = dist() || 1; zoomBy(d / pinch.d); pinch.d = d; return;
       }

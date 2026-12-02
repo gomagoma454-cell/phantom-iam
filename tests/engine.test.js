@@ -206,6 +206,24 @@ test('CIS AWS 5.2 only applies to admin ports', function () {
   assert.strictEqual(has52(load('passrole')), true, 'port 22 bastion');
 });
 
+test('port all produces protocol -1 fixes, never port 0', function () {
+  var r = load('s3rds', function (d) {
+    d.securityGroups[0].ingress[0].port = 'all';
+  });
+  var e = r.g.edges.filter(function (x) { return x.kind === 'open-sg'; })[0];
+  assert.strictEqual(e.port, 'all');
+  var m = E.remediation(e, r.g);
+  assert.ok(/--protocol all/.test(m.cli) && !/--port/.test(m.cli), m.cli);
+  assert.ok(/ip_protocol\s+= "-1"/.test(m.terraform) && !/from_port/.test(m.terraform), m.terraform);
+  var f = E.fixFor(e, r.g);
+  assert.strictEqual(f.RevokeSecurityGroupIngress[0].IpProtocol, '-1');
+  assert.strictEqual(f.AuthorizeSecurityGroupIngress[0].FromPort, undefined);
+  var n = E.fixFor({ kind: 'network', port: 'all', from: e.from, to: e.to, sgId: 'sg-x' }, r.g);
+  assert.strictEqual(n.AuthorizeSecurityGroupIngress[0].IpProtocol, '-1');
+  var p22 = E.remediation({ kind: 'open-sg', port: 22, from: e.from, to: e.to, sgId: 'sg-x' }, r.g);
+  assert.ok(/--protocol tcp --port 22/.test(p22.cli));
+});
+
 var failed = 0;
 tests.forEach(function (t) {
   try { t[1](); console.log('ok   ' + t[0]); }

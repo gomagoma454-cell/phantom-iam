@@ -250,6 +250,7 @@ No build is needed. For local use, open `index.html` directly or run `python3 -m
 ## Limitations and future work
 
 - Pan and pinch use pointer events, and `touch-action:none` on the graph means a swipe over it pans the graph instead of scrolling the page. Browser behavior (SVG, animation, pan, keys) is covered only by a fake-DOM test, not a real browser.
+- Manual browser checklist (not automated): in Chrome and Firefox, click a node, click an edge and click a path in the side panel and confirm each selects; drag the graph to pan, and on a touch device pinch to zoom. Pointer capture starts only after a few pixels of movement so plain clicks reach nodes and edges.
 - Pan speed assumes the SVG's `meet` letterboxing; wheel zoom is anchored to the view centre.
 - The model is a static abstraction of the JSON you provide. It does not read live cloud accounts or Terraform state.
 - IAM evaluation covers `Allow`, `Deny`, action and resource globs. Conditions, permissions boundaries, SCPs, session policies and resource policies are not evaluated.

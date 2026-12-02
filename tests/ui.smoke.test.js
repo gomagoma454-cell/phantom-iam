@@ -235,6 +235,24 @@ t('zoom, reset view, search and Escape', function () {
   assert.ok(!ids.graph.children[0].children.some(function (c) { return /match/.test(c.className); }));
 });
 
+t('pointer capture only after movement threshold', function () {
+  sel('s3rds');
+  var captured = [];
+  ids.graph.setPointerCapture = function (id) { captured.push(id); };
+  ids.zreset.click();
+  ids.graph.fire('pointerdown', { pointerId: 7, clientX: 50, clientY: 50 });
+  ids.graph.fire('pointermove', { pointerId: 7, clientX: 52, clientY: 51 });
+  ids.graph.fire('pointerup', { pointerId: 7 });
+  assert.deepStrictEqual(captured, [], 'plain click must not capture');
+  ids.graph.fire('pointerdown', { pointerId: 8, clientX: 50, clientY: 50 });
+  ids.graph.fire('pointermove', { pointerId: 8, clientX: 80, clientY: 50 });
+  ids.graph.fire('pointermove', { pointerId: 8, clientX: 90, clientY: 50 });
+  ids.graph.fire('pointerup', { pointerId: 8 });
+  assert.deepStrictEqual(captured, [8], 'captured once after threshold');
+  delete ids.graph.setPointerCapture;
+  ids.zreset.click();
+});
+
 t('shortcuts ignored while typing in textarea', function () {
   ids.severall.click();
   key('r', ids.json);
