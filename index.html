@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BlastRadius - Haunted Cloud Attack Path Analyzer</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="ghost">&#128123;</span> BlastRadius <small>Haunted Cloud Attack Path Analyzer</small></div>
+  <div class="presets">
+    <label for="preset">Scenario</label>
+    <select id="preset"></select>
+  </div>
+</header>
+<main class="grid">
+  <section class="panel editor">
+    <h2>Policy &amp; Topology JSON</h2>
+    <textarea id="json" spellcheck="false" aria-label="Architecture JSON"></textarea>
+    <div id="error" class="error" role="alert"></div>
+    <div class="row">
+      <button id="analyze" class="btn primary">Analyze</button>
+      <button id="format" class="btn">Format</button>
+      <button id="reset" class="btn">Reset preset</button>
+    </div>
+    <p class="hint">Edit IAM statements, security group ingress, or links, then Analyze. The graph is derived from this JSON.</p>
+  </section>
+  <section class="panel graphwrap">
+    <div class="legend">
+      <span><i class="dot haunted"></i>Haunted path</span>
+      <span><i class="dot severed"></i>Severed</span>
+      <span><i class="dot dim"></i>Not exploitable</span>
+      <span class="tip">Click an edge or node to inspect and sever.</span>
+    </div>
+    <svg id="graph" role="img" aria-label="Attack path graph"></svg>
+  </section>
+  <section class="panel side">
+    <div class="score">
+      <div class="gauge"><svg viewBox="0 0 120 120"><circle class="g-bg" cx="60" cy="60" r="52"/><circle id="gauge-arc" class="g-arc" cx="60" cy="60" r="52"/></svg>
+        <div class="gnum"><span id="score">0</span><small>/ 100</small></div></div>
+      <div><h2>Blast Radius Risk</h2><div id="verdict" class="verdict"></div><div id="pathcount" class="muted"></div></div>
+    </div>
+    <h3>Attack paths</h3>
+    <ol id="paths" class="paths"></ol>
+    <h3>Selection</h3>
+    <div id="detail" class="detail muted">Nothing selected.</div>
+    <div class="row">
+      <button id="sever" class="btn danger" disabled>Sever Attack Path</button>
+      <button id="severall" class="btn">Sever all</button>
+      <button id="restore" class="btn">Restore all</button>
+    </div>
+    <h3>Hardened fix</h3>
+    <pre id="fix" class="fix">Select a node or edge.</pre>
+    <button id="copy" class="btn">Copy fix JSON</button>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
