@@ -1,64 +1,260 @@
-# BlastRadius: Haunted Cloud Attack Path Analyzer
+# BlastRadius: Multi-Cloud Attack Path & CSPM Platform
 
-A zero-dependency, offline web app (HTML5, CSS3, vanilla JS) that turns AWS IAM and Security Group rules into an interactive attack path graph. Open `index.html` in any browser. No server, build step, CDN or web font is used.
+A zero-dependency, client-side platform that models AWS, Azure and Kubernetes (EKS) architectures as a directed graph, finds every route from the public internet to your crown jewels, scores the blast radius, ranks the choke points, maps findings to MITRE ATT&CK and compliance controls, and generates ready-to-apply remediation as JSON, Terraform and CLI.
 
-## Using it
+Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla JS, SVG). There is no backend, build step, bundler, CDN or web font, so it works from `file://` and from GitHub Pages.
 
-1. Pick a scenario: **Exposed S3 to RDS Crown Jewels**, **EC2 IAM PassRole Privilege Escalation**, or **Hardened Zero-Trust VPC**.
-2. Edit the JSON (or paste your own IAM statements and Security Group rules) and press **Analyze**. Errors are shown under the editor.
-3. Click any edge or node in the graph. The side panel shows the technique and a hardened IAM / Security Group JSON fix.
-4. Press **Sever Attack Path**. The edge turns neon emerald and the Blast Radius Risk Score (0 to 100) is recomputed. Pressing it again restores the path. **Sever all** and **Restore all** act on every exploitable edge.
+## Features
 
-Haunted paths glow crimson and purple. Severed paths glow emerald. Edges that are not on any route to a crown jewel stay dim.
+- **Graph derivation from policy JSON.** Security groups, IAM policies, Azure role assignments, K8s service accounts and network links become typed, weighted attack edges.
+- **Attack path discovery.** Depth-first search from the implicit `internet` node to every `crownJewel: true` node.
+- **Blast Radius Risk Score (0 to 100)** that recomputes live as edges are severed.
+- **Choke point ranking.** Path-count betweenness for nodes and edges, with the critical nodes highlighted.
+- **Breach simulation.** Animated step-by-step compromise with a telemetry console styled after CloudTrail, Azure Activity, K8s audit and VPC/NSG flow logs. Events are synthetic templates, not real log data.
+- **MITRE ATT&CK mapping** for every edge kind.
+- **Compliance mapping** to CIS, NIST SP 800-53 and SOC 2 Type II, with live GAP / REMEDIATED status.
+- **Multi-cloud remediation** in three tabs: Cloud Policy JSON, Terraform HCL and CLI.
+- **Exports.** Executive report (`.md`) and audit findings (`.json`).
+- **Graph UX.** Pan, wheel zoom, zoom buttons, node search, tabbed fix panel, keyboard shortcuts.
+- **Test suite** using only `node:assert` (no npm).
 
-## Security model
+## Architecture
 
-The graph is derived from the JSON, so changing a rule changes the attack surface. The attacker starts at an implicit **Internet Entry** node and pivots hop by hop toward nodes marked `crownJewel: true`.
+```
+  Architecture JSON (editor textarea or preset)
+          |
+          v
+   validate(d)  ---- error text under the editor on failure
+          |
+          v
+   buildGraph(d)       derive typed, weighted edges (open-sg, public-s3, assume, passrole, ...)
+          |
+          v
+   findPaths(graph, severed)   DFS: internet -> crownJewel nodes
+          |
+          v
+   analyze(graph, severed)     { paths, hot, vuln, score, choke }
+          |
+          +--> chokePoints(graph, paths)     betweenness ranking
+          +--> describePath(path, graph)     hop count, weight sum, exploitability, blast radius
+          +--> mitreFor(edge, graph)         ATT&CK techniques
+          +--> mapCompliance(graph, analysis, severed)   CIS / NIST / SOC 2, GAP or REMEDIATED
+          +--> remediation(target, graph, analysis)      { json, terraform, cli }
+          +--> simulationEvents(path, graph)             telemetry for the breach simulation
+          +--> buildAuditFindings / buildExecutiveReport exports
+          |
+          v
+   layout(graph, W, H)  BFS columns  ->  SVG graph, side panels, fix tabs, console
+```
+
+The engine is a set of pure functions exported through `module.exports` when `document` is undefined, so the same `app.js` runs in the browser and under Node for tests. The UI section only executes when a DOM exists.
+
+### File layout
+
+| Path | Purpose |
+|---|---|
+| `index.html` | Page structure, toolbar, panels, tabs, console |
+| `style.css` | Dark theme, graph, gauge, console styling |
+| `app.js` | Engine (presets, validation, graph, analysis, MITRE, compliance, remediation, reports) and UI |
+| `tests/engine.test.js` | Engine tests (scores, Deny override, choke points, MITRE, compliance, remediation, reports) |
+| `tests/ui.smoke.test.js` | Fake-DOM smoke test that loads every preset and drives the UI render paths |
+
+## Graph traversal methodology
+
+### Edge derivation
+
+An implicit `internet` node is added. Edges are derived from the JSON by these rules (weight is the exploitability contribution):
 
 | Edge kind | Derived from | Weight |
 |---|---|---|
-| `open-sg` | Security group ingress from `0.0.0.0/0` or `::/0` on a node (SSH, RDP and DB ports weigh most) | 12-20 |
+| `open-sg` | Security group ingress from `0.0.0.0/0` or `::/0` on a node (SSH, RDP, all ports and DB ports weigh most) | 12 or 20 |
 | `public-s3` | S3 node with `publicRead: true` | 16 |
-| `leaked-creds` | S3 node whose `contains` lists a role whose credentials are stored in it | 16 |
-| `assume` | Workload (`ec2`, `lambda`) with `role`: instance credentials theft | 10 |
-| `passrole` | Role allowed `iam:PassRole` on a `privileged` role (`Resource: "*"` weighs more) | 18-24 |
-| `assume-role` | Role allowed `sts:AssumeRole` on another role | 14 |
-| `iam-data` | Role allowed `rds-db:connect` / `rds:*` on an RDS node, or `s3:GetObject` on a bucket | 14-22 |
-| `network` | An entry in `links` that the target's security group admits (by source SG, or by a private or open CIDR) | 12-16 |
+| `public-blob` | `azure-blob` node with `publicAccess` of `blob` or `container` | 16 |
+| `assume` | Workload with `role` (instance credentials) or `identity` (managed identity token) | 10 |
+| `irsa` | Pod with `serviceAccount` (IRSA token) | 12 |
+| `leaked-creds` | Node whose `contains` lists a role (credentials stored in objects) | 16 |
+| `assume-role` | Role or service account allowed `sts:AssumeRole` on another role | 14 |
+| `passrole` | Role allowed `iam:PassRole` on a `privileged` role | 18, or 24 with a wildcard |
+| `attach-policy` | Role allowed `iam:AttachRolePolicy` on a `privileged` role | 22, or 26 with a wildcard |
+| `iam-data` | Role allowed `rds-db:connect` / `rds:*` on an RDS node, or `s3:GetObject` on an S3 node | RDS 16 (22 wildcard), S3 14 |
+| `rbac` | Azure `roleAssignments` granting Owner, Contributor, Key Vault Administrator, Secrets User/Officer or Reader on a Key Vault | 22 for Owner, Contributor and Key Vault Administrator, otherwise 16 |
+| `network` | `links` entry admitted by the target security group (open CIDR, private CIDR or matching source SG) | 12, or 16 for a broad CIDR |
 
-IAM evaluation uses `*` globbing on actions and resources, and an explicit `Deny` overrides any `Allow`.
+### IAM evaluation and Deny override
 
-**Risk score** = sum of weights of unique edges that lie on at least one open Internet-to-crown-jewel path, plus 15 per reachable crown jewel, capped at 100. Severing edges removes them from the search, so the score falls. Severing every exploitable edge gives 0. The hardened preset has no path and scores 0.
+IAM matching uses glob patterns for actions and resources (`*`, `iam:*`, ARN globs). A statement set grants an action only if at least one `Allow` matches and **no `Deny` matches**. An explicit `Deny` always wins, as in AWS policy evaluation, so adding a `Deny` statement removes the derived edge.
 
-## JSON schema
+### Path search
 
-```json
+`findPaths` runs a depth-first search from `internet` over edges that are not severed. A node is never revisited on the same path, so cycles cannot loop. The search stops on reaching a `crownJewel` node and caps output at roughly 200 paths to keep the UI responsive.
+
+### Blast Radius Risk Score
+
+```
+score = min(100, sum(weight of every edge on any open path) + 15 * (number of distinct crown jewels reached))
+```
+
+Each edge counts once even when many paths share it. Severing an edge removes it from the search, so the score drops as paths close. `analyze` also records `vuln`, the edges exploitable before any severing, which keeps the compliance status stable while you sever.
+
+Per path, `describePath` reports hop count, weight sum and an exploitability rating: **Critical** at a weight sum of 70 or more (or 55 or more with a wildcard grant), **High** at 50 or more, **Medium** at 30 or more, otherwise **Low**. A path that does not begin with an internet-exposed edge is downgraded one level.
+
+## Choke-point scoring
+
+A choke point is a node that many attack paths pass through, so fixing it closes the most routes at once.
+
+- For each open path, every intermediate node (not the internet entry, not the crown jewel) is counted once.
+- `betweenness = paths through node / total open paths`, rounded to two decimals.
+- Nodes are sorted by count descending, then by id for a stable order.
+- **Tie handling:** every node whose count equals the maximum is flagged `critical`, and all of them appear in `top`. Edges are ranked the same way by the number of paths that use them.
+- `pathsEliminated` is the number of paths removed if that node is remediated.
+
+Example, `s3rds` (3 open paths): `app-role` and `web-server` each sit on 2 of 3 paths (betweenness 0.67, both critical), and `acme-backups` sits on 1 (0.33).
+
+## MITRE ATT&CK coverage matrix
+
+Each edge kind maps to techniques from the Cloud and Enterprise matrices. The table lists the techniques the engine can emit and the presets whose attack paths exercise them.
+
+| Technique | Name | Tactic | Edge kinds | Presets |
+|---|---|---|---|---|
+| T1530 | Data from Cloud Storage | Collection | `public-s3`, `public-blob`, `iam-data` (to S3) | s3rds, azure |
+| T1552.005 | Unsecured Credentials: Cloud Instance Metadata API | Credential Access | `assume` | s3rds, passrole, azure |
+| T1552.001 | Unsecured Credentials: Credentials In Files | Credential Access | `leaked-creds` | s3rds, azure |
+| T1078.004 | Valid Accounts: Cloud Accounts | Initial Access, Persistence, Privilege Escalation, Defense Evasion | `leaked-creds`, `assume`, `assume-role`, `irsa`, `passrole`, `rbac`, `iam-data` (to non-S3) | s3rds, passrole, azure, eks |
+| T1098.003 | Account Manipulation: Additional Cloud Roles | Persistence, Privilege Escalation | `passrole`, `attach-policy` | passrole, eks |
+| T1190 | Exploit Public-Facing Application | Initial Access | `open-sg` (ports other than 22 and 3389) | s3rds, eks |
+| T1133 | External Remote Services | Initial Access, Persistence | `open-sg` on port 22 or 3389 | passrole |
+| T1021 | Remote Services | Lateral Movement | `network` | s3rds, eks |
+| T1555.006 | Credentials from Password Stores: Cloud Secrets Management Stores | Credential Access | `rbac` | azure |
+
+## Compliance mapping
+
+`mapCompliance` lists the controls tied to every edge that was exploitable. A control is **GAP** while any of its edges is open and **REMEDIATED** once all of them are severed.
+
+| Edge kind | CIS | NIST SP 800-53 | SOC 2 Type II |
+|---|---|---|---|
+| `public-s3` | AWS 2.1.4 | AC-3, SC-7 | CC6.1 |
+| `public-blob` | Azure 3.7 | AC-3, SC-7 | CC6.1 |
+| `open-sg` | AWS 5.2 (admin ports 22, 3389, all only) | SC-7 | CC6.6 |
+| `network` | none | SC-7 | CC6.6 |
+| `leaked-creds` | AWS 1.14 | IA-5, SC-12 | CC6.1 |
+| `assume` | AWS 5.6 | AC-6 | CC6.3 |
+| `passrole` | AWS 1.16 | AC-6 | CC6.3 |
+| `assume-role` | none | AC-6, AC-2 | CC6.3 |
+| `iam-data` | AWS 1.16 | AC-6 | CC6.3 |
+| `attach-policy` | AWS 1.16 | AC-6 | CC6.3, CC7.1 |
+| `irsa` | EKS 4.1.5 | AC-6 | CC6.3 |
+| `rbac` | Azure 8.5 | AC-6, SC-12 | CC6.3 |
+
+## Multi-cloud remediation workflows
+
+Select an edge or node, then choose a tab in the fix panel. The same fix is rendered three ways:
+
+| Tab | Output |
+|---|---|
+| **Cloud Policy JSON** | Hardened policy or configuration document (copy with the Copy button, whose label follows the active tab) |
+| **Terraform HCL** | Resources that apply the fix as code |
+| **CLI Remediation** | `aws`, `az` or `kubectl` commands for immediate action |
+
+| Provider | Typical finding | Remediation generated |
+|---|---|---|
+| AWS | Public S3 bucket | Block Public Access config, TLS-only deny policy, `aws s3api put-public-access-block` |
+| AWS | Open security group | Revoke `0.0.0.0/0`, admit only the load balancer SG, `aws ec2 revoke-security-group-ingress` |
+| AWS | Wildcard `iam:PassRole` | Scoped allow with `iam:PassedToService`, explicit Deny, permissions boundary, `aws iam put-role-policy` |
+| AWS | Metadata credential theft | IMDSv2 required, hop limit 1, `aws ec2 modify-instance-metadata-options` |
+| Azure | Anonymous blob container | Public access off, `az storage container set-permission`, `az storage account update` |
+| Azure | Over-privileged Key Vault role | Remove or downgrade the assignment, `az role assignment delete` |
+| Azure | Managed identity reuse | `az vm identity remove` |
+| Kubernetes | Pod service account token to cloud role | `automountServiceAccountToken: false`, `kubectl patch serviceaccount`, `kubectl delete pod` |
+
+Workflow: pick a preset or paste your JSON, read the ranked choke points, apply the fix for the top choke point, click **Sever Attack Path** to confirm the score drops, and repeat until the score reaches 0. Compliance rows flip from GAP to REMEDIATED as you go, and the executive report records the result.
+
+## Presets and expected scores
+
+| Preset key | Scenario | Open paths | Score |
+|---|---|---|---|
+| `s3rds` | Exposed S3 to RDS Crown Jewels (AWS) | 3 | 97 |
+| `passrole` | EC2 IAM PassRole Privilege Escalation (AWS) | 1 | 91 |
+| `hardened` | Hardened Zero-Trust VPC (AWS) | 0 | 0 |
+| `azure` | Azure Blob to Key Vault Escalation | 1 | 79 |
+| `eks` | Kubernetes EKS Pod Escape to AWS Admin | 1 | 73 |
+
+These values are asserted by `tests/engine.test.js`.
+
+## Keyboard shortcuts
+
+| Key | Action |
+|---|---|
+| `Space` | Start or stop the breach simulation |
+| `S` | Sever or restore the selected edge or node |
+| `R` | Reset: stop the simulation, restore all severed paths, clear selection and search, reset the view |
+| `Esc` | Clear the node search (when a query is active) |
+
+Shortcuts are ignored while typing in the JSON editor, search box or a select. The mouse wheel zooms the graph, dragging pans it, and the toolbar has zoom in, zoom out and **Reset View**.
+
+## JSON schema reference
+
+```jsonc
 {
-  "nodes": [
-    { "id": "web", "type": "ec2", "label": "web-server", "sg": "sg-web", "role": "app-role" },
-    { "id": "app-role", "type": "role", "label": "app-role", "arn": "arn:aws:iam::111122223333:role/app-role", "privileged": false },
-    { "id": "bucket", "type": "s3", "label": "backups", "arn": "arn:aws:s3:::backups", "publicRead": true, "contains": ["app-role"] },
-    { "id": "db", "type": "rds", "label": "prod-db", "arn": "arn:aws:rds-db:...", "sg": "sg-db", "crownJewel": true }
+  "name": "My architecture",
+  "provider": "aws",               // optional: aws | azure | k8s (auto-detected otherwise)
+  "nodes": [                       // required, non-empty; ids unique; "internet" is reserved
+    { "id": "web", "type": "ec2", "label": "web-server",
+      "sg": "sg-web",              // security group id
+      "role": "app-role",          // instance credentials -> role node
+      "identity": "mi",            // Azure managed identity node
+      "serviceAccount": "sa",      // K8s ServiceAccount node (IRSA)
+      "publicRead": false,         // s3: public read
+      "publicAccess": "blob",      // azure-blob: blob | container
+      "contains": ["app-role"],    // credentials stored here
+      "privileged": false,         // role: valuable escalation target
+      "crownJewel": false,         // attack goal
+      "arn": "arn:aws:..." }
   ],
   "securityGroups": [
-    { "id": "sg-web", "ingress": [{ "port": 443, "cidr": "0.0.0.0/0" }, { "port": 8080, "source": "sg-alb" }] }
+    { "id": "sg-web", "ingress": [ { "port": 443, "cidr": "0.0.0.0/0" }, { "port": 5432, "source": "sg-web" } ] }
   ],
   "iamPolicies": [
-    { "role": "app-role", "statements": [{ "Effect": "Allow", "Action": ["iam:PassRole"], "Resource": "*" }] }
+    { "role": "app-role", "statements": [
+      { "Effect": "Allow", "Action": ["rds-db:connect"], "Resource": "arn:aws:rds-db:*" } ] }
   ],
-  "links": [{ "from": "web", "to": "db", "port": 5432 }]
+  "roleAssignments": [             // Azure RBAC
+    { "principal": "mi", "role": "Key Vault Administrator", "scope": "kv" }
+  ],
+  "links": [ { "from": "web", "to": "proddb", "port": 5432 } ]
 }
 ```
 
-- `nodes[].type`: `ec2`, `lambda`, `alb`, `s3`, `rds`, `role`. `id` must be unique and not `internet`.
-- `sg` references a `securityGroups[].id`. `role` references a role node.
-- `iamPolicies[].role` must reference a role node. `Action` and `Resource` accept a string or array.
-- `links` describe network reachability a workload could attempt. They only become edges when the target security group allows them.
+Node types: `s3`, `ec2`, `lambda`, `role`, `rds`, `alb`, `azure-blob`, `azure-vm`, `azure-identity`, `keyvault`, `k8s-ingress`, `k8s-pod`, `k8s-sa`. Validation rejects a non-object root, empty or duplicate node ids, unknown references in `links`, `iamPolicies` and `roleAssignments`, and non-array lists.
 
-## Files
+## Testing
 
-- `index.html`: layout.
-- `style.css`: dark SOC theme and glow effects.
-- `app.js`: graph derivation, path search, scoring, fix generation, SVG rendering. The pure logic is exported via `module.exports` so it can be tested in Node (`node --check app.js`).
+Requires Node 18 or later and no packages.
 
-The fixes shown are templates. Replace placeholder account IDs and names before applying them.
+```
+node --check app.js
+node tests/engine.test.js
+node tests/ui.smoke.test.js
+```
+
+The engine tests cover preset scores, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events. The smoke test runs the UI against a minimal fake DOM.
+
+## Deployment (GitHub Pages)
+
+1. Push the repository to GitHub.
+2. Open **Settings > Pages**.
+3. Under **Build and deployment**, choose **Deploy from a branch**, select branch `main` and folder `/ (root)`, then save.
+4. After a minute the site is live at `https://<user>.github.io/<repo>/`.
+
+No build is needed. For local use, open `index.html` directly or run `python3 -m http.server`.
+
+## Limitations and future work
+
+- Pan and pinch use pointer events, and `touch-action:none` on the graph means a swipe over it pans the graph instead of scrolling the page. Browser behavior (SVG, animation, pan, keys) is covered only by a fake-DOM test, not a real browser.
+- Manual browser checklist (not automated): in Chrome and Firefox, click a node, click an edge and click a path in the side panel and confirm each selects; drag the graph to pan, and on a touch device pinch to zoom. Pointer capture starts only after a few pixels of movement so plain clicks reach nodes and edges.
+- Pan speed assumes the SVG's `meet` letterboxing; wheel zoom is anchored to the view centre.
+- The model is a static abstraction of the JSON you provide. It does not read live cloud accounts or Terraform state.
+- IAM evaluation covers `Allow`, `Deny`, action and resource globs. Conditions, permissions boundaries, SCPs, session policies and resource policies are not evaluated.
+- Path search is capped near 200 paths, and one score blends all open paths, so very large graphs are summarized rather than exhaustively enumerated.
+- Edge weights are heuristic, not calibrated against real incident data.
+- Generated Terraform and CLI use placeholder identifiers (account IDs, storage accounts, resource groups) that you must replace.
+- Future work: importers for AWS Config, Azure Resource Graph and `kubectl` output, GCP support, condition-aware IAM evaluation, and SARIF export.

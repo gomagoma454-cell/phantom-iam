@@ -58,3 +58,63 @@ textarea{width:100%;height:480px;padding:8px;resize:vertical;font-size:12px;tab-
 .node text{fill:var(--text);font-size:11px;text-anchor:middle;pointer-events:none}
 .node .t{fill:var(--muted);font-size:9px}
 .elabel{fill:var(--muted);font-size:9px;text-anchor:middle;pointer-events:none}
+/* CSPM platform upgrade */
+body{padding-bottom:220px}
+.top{flex-wrap:wrap;gap:10px}
+.toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btngroup{display:inline-flex;gap:4px}
+.btn.attack{border-color:var(--crimson);color:var(--crimson)}
+.btn.attack.running{box-shadow:0 0 14px var(--crimson);background:#2a0c18}
+.btn.small{padding:2px 8px;font-size:12px}
+.search{background:#090714;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:inherit;width:160px}
+.dot.choke{background:#ffb020;box-shadow:0 0 8px #ffb020}
+.kbd-hint{font-size:11px;color:var(--muted);margin-top:6px}
+kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 5px;color:var(--text);margin-left:8px}
+.kbd-hint kbd:first-child{margin-left:0}
+.delta{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:10px;font-weight:700;font-size:12px;border:1px solid var(--line)}
+.delta.down{color:var(--emerald);border-color:var(--emerald);box-shadow:0 0 8px rgba(43,255,158,.35)}
+.delta.up{color:var(--crimson);border-color:var(--crimson)}
+.delta.flat{color:var(--muted)}
+.chokelist{font-size:12px}
+.chokelist .choke-item{color:#ffb020;margin-bottom:2px}
+.badge-critical{display:inline-block;background:#ffb020;color:#1a1000;font-weight:700;font-size:10px;border-radius:4px;padding:0 5px;margin-left:6px}
+.paths li{cursor:pointer;padding:2px 4px;border-radius:4px}
+.paths li:hover{background:#1a1230}
+.paths li.active{background:#2a0c18;outline:1px solid var(--crimson)}
+.paths li.none{cursor:default}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px}
+.tab{background:#0a0814;color:var(--muted);border:1px solid var(--line);border-radius:6px 6px 0 0;padding:4px 8px;font:inherit;font-size:11px;cursor:pointer}
+.tab.active{color:var(--emerald);border-color:var(--emerald)}
+.compliance{font-size:12px;max-height:240px;overflow:auto}
+.compliance .csum{margin-bottom:4px;font-weight:700}
+.compliance .crow{display:flex;gap:6px;align-items:baseline;margin-bottom:2px}
+.compliance .fw{color:var(--purple);flex:none}
+.status{font-size:10px;font-weight:700;border-radius:4px;padding:0 5px;flex:none}
+.status.gap{background:#3a0f1c;color:var(--crimson)}
+.status.ok{background:#0b2a1c;color:var(--emerald)}
+.console{position:fixed;left:0;right:0;bottom:0;z-index:20;background:#05040c;border-top:1px solid var(--purple);box-shadow:0 -4px 20px rgba(168,85,247,.2)}
+.console-bar{display:flex;gap:10px;align-items:center;padding:4px 12px;background:#0a0814;font-size:12px;flex-wrap:wrap}
+.console-bar strong{color:var(--purple)}
+.mitre-legend{flex:1}
+.console-body{height:170px;overflow:auto;padding:6px 12px;font-size:11px;white-space:pre-wrap;word-break:break-all}
+.console.collapsed .console-body{display:none}
+.console .logline{margin-bottom:4px;color:#b7b0d4}
+.console .logline .src{color:var(--emerald)}
+.console .logline .cmd{color:#ffb020}
+.console .logline.info{color:var(--muted)}
+.console .logline.bad{color:var(--crimson)}
+.mitre{display:inline-block;background:#2a1450;color:#d7b4ff;border:1px solid var(--purple);border-radius:4px;padding:0 5px;margin:0 4px 0 0;font-size:10px;font-weight:700}
+/* graph interactions */
+#graph{cursor:grab;touch-action:none}
+#viewport{transition:transform .25s ease-out}
+#viewport.nodrag-anim{transition:none}
+.edge.pathsel{stroke-width:5;stroke:#ff6b8a}
+.edge.severed.pathsel{stroke:var(--emerald)}
+.edge.fade,.elabel.fade,.node.fade{opacity:.15}
+.node.compromised rect{fill:#3a0f1c;stroke:var(--crimson);filter:drop-shadow(0 0 10px var(--crimson))}
+.node.match rect{stroke:#ffb020;stroke-width:3;filter:drop-shadow(0 0 8px #ffb020)}
+.node .chokebadge rect{fill:#ffb020;stroke:none;filter:none}
+.node .chokebadge text{fill:#1a1000;font-size:8px;font-weight:700}
+.attacker{fill:#fff;stroke:var(--crimson);stroke-width:3;filter:drop-shadow(0 0 8px var(--crimson)) drop-shadow(0 0 16px var(--crimson));pointer-events:none;animation:pulse .7s ease-in-out infinite alternate}
+@keyframes pulse{from{opacity:.7}to{opacity:1}}
+@media(max-width:1100px){.toolbar{width:100%}.search{flex:1;min-width:120px}#graph{height:420px}}

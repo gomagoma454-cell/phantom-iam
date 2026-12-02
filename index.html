@@ -9,9 +9,21 @@
 <body>
 <header class="top">
   <div class="brand"><span class="ghost">&#128123;</span> BlastRadius <small>Haunted Cloud Attack Path Analyzer</small></div>
-  <div class="presets">
-    <label for="preset">Scenario</label>
-    <select id="preset"></select>
+  <div class="toolbar" role="toolbar" aria-label="Platform controls">
+    <div class="presets">
+      <label for="preset">Scenario</label>
+      <select id="preset"></select>
+    </div>
+    <button id="simulate" class="btn attack" title="Space">&#9654; Simulate Breach</button>
+    <button id="speed" class="btn" aria-label="Simulation speed" title="Toggle simulation speed">1x</button>
+    <span class="btngroup" role="group" aria-label="Zoom">
+      <button id="zin" class="btn" aria-label="Zoom in">+</button>
+      <button id="zout" class="btn" aria-label="Zoom out">-</button>
+      <button id="zreset" class="btn">Reset View</button>
+    </span>
+    <input id="search" class="search" type="search" placeholder="Search nodes..." aria-label="Search nodes" autocomplete="off">
+    <button id="exp-md" class="btn">Export Executive Report (.md)</button>
+    <button id="exp-json" class="btn">Export Audit Findings (.json)</button>
   </div>
 </header>
 <main class="grid">
@@ -31,18 +43,23 @@
       <span><i class="dot haunted"></i>Haunted path</span>
       <span><i class="dot severed"></i>Severed</span>
       <span><i class="dot dim"></i>Not exploitable</span>
-      <span class="tip">Click an edge or node to inspect and sever.</span>
+      <span><i class="dot choke"></i>Critical choke point</span>
+      <span class="tip">Click an edge, node or attack path to inspect and sever.</span>
     </div>
     <svg id="graph" role="img" aria-label="Attack path graph"></svg>
+    <div class="kbd-hint"><kbd>Space</kbd> simulate breach <kbd>S</kbd> sever selected path <kbd>R</kbd> reset <kbd>Esc</kbd> clear search <kbd>Wheel</kbd> zoom <kbd>Drag</kbd> pan</div>
   </section>
   <section class="panel side">
     <div class="score">
       <div class="gauge"><svg viewBox="0 0 120 120"><circle class="g-bg" cx="60" cy="60" r="52"/><circle id="gauge-arc" class="g-arc" cx="60" cy="60" r="52"/></svg>
         <div class="gnum"><span id="score">0</span><small>/ 100</small></div></div>
-      <div><h2>Blast Radius Risk</h2><div id="verdict" class="verdict"></div><div id="pathcount" class="muted"></div></div>
+      <div><h2>Blast Radius Risk</h2><div id="verdict" class="verdict"></div><div id="pathcount" class="muted"></div><div id="delta" class="delta" aria-live="polite"></div></div>
     </div>
+    <h3>Choke points</h3>
+    <div id="chokelist" class="chokelist muted">None.</div>
     <h3>Attack paths</h3>
     <ol id="paths" class="paths"></ol>
+    <div id="pathdetail" class="detail muted">Click an attack path to highlight it.</div>
     <h3>Selection</h3>
     <div id="detail" class="detail muted">Nothing selected.</div>
     <div class="row">
@@ -51,10 +68,26 @@
       <button id="restore" class="btn">Restore all</button>
     </div>
     <h3>Hardened fix</h3>
-    <pre id="fix" class="fix">Select a node or edge.</pre>
+    <div class="tabs" role="tablist" aria-label="Remediation format">
+      <button class="tab active" role="tab" id="tab-json" data-tab="json" aria-selected="true">Cloud Policy JSON</button>
+      <button class="tab" role="tab" id="tab-terraform" data-tab="terraform" aria-selected="false">Terraform HCL</button>
+      <button class="tab" role="tab" id="tab-cli" data-tab="cli" aria-selected="false">CLI Remediation</button>
+    </div>
+    <pre id="fix" class="fix" role="tabpanel">Select a node or edge.</pre>
     <button id="copy" class="btn">Copy fix JSON</button>
+    <h3>Compliance mapping</h3>
+    <div id="compliance" class="compliance muted">No mapped controls.</div>
   </section>
 </main>
+<section id="console" class="console" aria-label="Live CloudTrail / Defender Telemetry Log">
+  <div class="console-bar">
+    <strong>Live CloudTrail / Defender Telemetry Log</strong>
+    <span class="mitre-legend"><span class="mitre">T1530</span><span class="mitre">T1552.005</span><span class="mitre">T1078.004</span><span class="mitre">T1098.003</span></span>
+    <button id="console-toggle" class="btn small" aria-expanded="true">Collapse</button>
+    <button id="console-clear" class="btn small">Clear</button>
+  </div>
+  <div id="console-body" class="console-body" role="log" aria-live="polite"></div>
+</section>
 <script src="app.js"></script>
 </body>
 </html>
