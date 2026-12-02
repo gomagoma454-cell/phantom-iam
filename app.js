@@ -1919,7 +1919,7 @@
 
   function defend() {
     if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
-    var open = state.analysis.paths.slice(0, 30);
+    var open = state.analysis.paths.slice();
     state.compromised = {};
     if (!open.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
     var attackers = open.map(function (p) {
@@ -1948,7 +1948,7 @@
   function simStep(ts) {
     if (!sim) return;
     if (sim.last === null) sim.last = ts;
-    var raw = ts - sim.last;
+    var raw = Math.min(ts - sim.last, 100); // clamp so hidden tabs or stalls cannot skip hops
     sim.t += raw * state.speed; sim.last = ts;
     if (sim.mode === 'defend') { sim.real += raw; defendStep(); return; }
     breachStep();
@@ -2210,7 +2210,6 @@
     $('zin').addEventListener('click', function () { zoomBy(1.25); });
     $('zout').addEventListener('click', function () { zoomBy(0.8); });
     $('fit').addEventListener('click', fitGraph);
-    if (typeof window !== 'undefined' && window.addEventListener) window.addEventListener('resize', fitGraph);
     $('zreset').addEventListener('click', function () { state.view = { x: 0, y: 0, k: 1 }; applyView(false); });
     $('search').addEventListener('input', function () { state.query = $('search').value.trim().toLowerCase(); draw(); centerOnMatch(); });
     $('exp-md').addEventListener('click', function () {
