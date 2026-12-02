@@ -75,8 +75,8 @@ function sel(k) { ids.preset.value = k; ids.preset.fire('change'); }
 function bodyLines() { return ids['console-body'].children.length; }
 
 t('all required control ids exist in index.html', function () {
-  ['preset', 'json', 'error', 'analyze', 'format', 'reset', 'graph', 'score', 'gauge-arc', 'verdict', 'pathcount', 'paths', 'detail', 'sever', 'severall', 'restore', 'fix', 'copy',
-    'simulate', 'defend', 'sfx', 'hud', 'hud-phase', 'hud-records', 'hud-cost', 'hud-bar', 'hud-banner', 'speed', 'zin', 'zout', 'zreset', 'search', 'exp-md', 'exp-json', 'delta', 'compliance', 'console', 'console-toggle', 'console-body', 'tab-json', 'tab-terraform', 'tab-cli', 'pathdetail', 'chokelist']
+  ['preset', 'json', 'error', 'analyze', 'format-btn', 'format-badge', 'reset', 'graph', 'score', 'gauge-arc', 'verdict', 'pathcount', 'paths', 'detail', 'sever', 'severall', 'restore', 'fix', 'copy',
+    'simulate', 'defend-live-btn', 'sfx', 'hud', 'hud-phase', 'hud-records', 'hud-cost', 'hud-bar', 'hud-banner', 'speed', 'zin', 'zout', 'zreset', 'search', 'exp-md', 'exp-json', 'delta', 'compliance', 'console', 'console-toggle', 'console-body', 'tab-json', 'tab-terraform', 'tab-cli', 'pathdetail', 'chokelist']
     .forEach(function (i) { assert.ok(htmlIds.indexOf(i) >= 0, 'missing #' + i); });
   assert.ok(/role="tablist"/.test(html));
 });
@@ -90,7 +90,7 @@ t('initial render: score, delta, compliance, choke badge', function () {
 });
 
 t('every preset loads and renders', function () {
-  var expect = { s3rds: 82, passrole: 86, hardened: 0, azure: 86, eks: 82, cicd: 85, confused: 84, ransom: 88 };
+  var expect = { s3rds: 82, passrole: 86, hardened: 0, azure: 86, eks: 82, cicd: 85, confused: 84, ransom: 88, ssrf: 79, rollback: 87, layer: 86, snapshot: 83 };
   Object.keys(expect).forEach(function (k) {
     sel(k);
     assert.strictEqual(ids.score.textContent, String(expect[k]), k);
@@ -152,7 +152,7 @@ t('Space on a focused button does not start the simulation; copy is disabled wit
   var before = ids.simulate.className;
   key(' ', { tagName: 'BUTTON' });
   assert.strictEqual(ids.simulate.className, before);
-  assert.strictEqual(ids.copy.disabled, true);
+  assert.strictEqual(ids.copy.disabled, false, 'primary choke point remediation is shown by default');
 });
 
 t('node and edge selection', function () {
@@ -208,6 +208,7 @@ t('exports create downloads with scenario key', function () {
 
 t('zoom, reset view, search and Escape', function () {
   sel('s3rds');
+  ids.zreset.click();
   ids.zin.click();
   var tr = ids.graph.children[0].attrs.transform;
   assert.ok(/scale\(1\.25\)/.test(tr), tr);
@@ -277,12 +278,12 @@ t('story panel ids exist and headings are present', function () {
     .forEach(function (i) { assert.ok(htmlIds.indexOf(i) >= 0, 'missing #' + i); });
   assert.ok(html.indexOf('What Is Actually Happening? (Plain-English Analogy)') >= 0);
   assert.ok(html.indexOf('Real-World Breach Precedent') >= 0);
-  assert.strictEqual(Object.keys(api.PRESETS).length, 8);
-  assert.strictEqual(ids.preset.children.length, 8);
+  assert.strictEqual(Object.keys(api.PRESETS).length, 12);
+  assert.strictEqual(ids.preset.children.length, 12);
 });
 
 t('every preset fills the story panel and the right case study', function () {
-  var incident = { s3rds: /Accenture/, passrole: /Capital One/, hardened: /Zero-Trust/, azure: /SAS Token/, eks: /Tesla/, cicd: /Codecov/, confused: /Uber/, ransom: /Code Spaces/ };
+  var incident = { s3rds: /Accenture/, passrole: /Capital One/, hardened: /Zero-Trust/, azure: /SAS Token/, eks: /Tesla/, cicd: /Codecov/, confused: /Uber/, ransom: /Code Spaces/, ssrf: /Capital One/, rollback: /Shadow Admin/, layer: /Codecov/, snapshot: /Imperva/ };
   Object.keys(incident).forEach(function (k) {
     sel(k);
     assert.ok(ids['story-analogy'].textContent.length > 40, k + ' analogy');
@@ -376,17 +377,26 @@ t('hover tooltip shows service, zone, blast radius and difficulty, and hides on 
   assert.strictEqual(tip.style.display, 'none', 'redraw hides the tooltip');
 });
 
-t('Fit Graph frames the topology and recovers from zoom and pan', function () {
+function viewK() { return Number(/scale\(([\d.]+)\)/.exec(ids.graph.children[0].attrs.transform)[1]); }
+t('Fit Graph auto-runs on load and scenario change, fills ~80% of the canvas and recovers from zoom and pan', function () {
   assert.ok(htmlIds.indexOf('fit') >= 0 && /Fit Graph/.test(html));
+  Object.keys(api.PRESETS).forEach(function (k) {
+    ids.zreset.click();
+    sel(k);
+    var g = api.buildGraph(api.PRESETS[k].data), ar = api.layout(g, 1000, 560), lanes = api.zoneLanes(g, 1000, 560);
+    var b = api.graphBounds(ar, lanes), kk = viewK();
+    var fill = Math.max((b.maxX - b.minX) * kk / 1000, (b.maxY - b.minY) * kk / 560);
+    assert.ok(fill >= 0.8 && fill <= 1.0001, k + ' fills ' + fill.toFixed(2));
+  });
   sel('eks');
-  assert.ok(/scale\(1\)/.test(ids.graph.children[0].attrs.transform), 'loads framed');
+  var framed = viewK();
   ids.zin.click(); ids.zin.click();
-  assert.ok(/scale\(1\.5625\)/.test(ids.graph.children[0].attrs.transform));
+  assert.ok(viewK() > framed);
   ids.fit.click();
-  assert.ok(/scale\(1\)/.test(ids.graph.children[0].attrs.transform), ids.graph.children[0].attrs.transform);
+  assert.ok(Math.abs(viewK() - framed) < 1e-9, 'fit restores framing');
   ids.zout.click(); ids.zout.click(); ids.zout.click();
   ids.fit.click();
-  assert.ok(/translate\(0,0\) scale\(1\)/.test(ids.graph.children[0].attrs.transform), ids.graph.children[0].attrs.transform);
+  assert.ok(Math.abs(viewK() - framed) < 1e-9);
   sel('s3rds');
 });
 
@@ -437,16 +447,16 @@ t('severing an edge spawns shockwave and shield-lock effects', function () {
 
 t('Defend Live: severing everything in time shows the contained banner and response time', function () {
   sel('s3rds');
-  ids.defend.click();
-  assert.ok(ids.defend.className.indexOf('running') >= 0);
+  ids['defend-live-btn'].click();
+  assert.ok(ids['defend-live-btn'].className.indexOf('running') >= 0);
   assert.notStrictEqual(ids.hud.style.display, 'none');
   for (var i = 0; i < 3; i++) { var q = rafQ; rafQ = []; now += 250; q.forEach(function (f) { f(now); }); }
-  assert.ok(/Defend Live/.test(ids['hud-phase'].textContent));
+  assert.ok(/DEFEND LIVE: Click & Sever the Critical Choke Point before the attacker reaches the Crown Jewel!/.test(ids['hud-phase'].textContent));
   ids.severall.click();
   runSim();
-  assert.strictEqual(ids['hud-banner'].textContent, '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized');
+  assert.ok(/^\uD83D\uDEE1\uFE0F BREACH CONTAINED! Crown Jewels Saved in \d+\.\ds$/.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
   assert.ok(/Response time: \d+\.\ds/.test(ids['hud-phase'].textContent), ids['hud-phase'].textContent);
-  assert.ok(ids.defend.className.indexOf('running') < 0);
+  assert.ok(ids['defend-live-btn'].className.indexOf('running') < 0);
   key('r');
 });
 
@@ -454,13 +464,13 @@ t('Defend Live: doing nothing ends with the crown jewel breached banner', functi
   sel('s3rds');
   key('d');
   runSim();
-  assert.strictEqual(ids['hud-banner'].textContent, '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster');
+  assert.strictEqual(ids['hud-banner'].textContent, '\uD83D\uDC80 CROWN JEWEL COMPROMISED!');
   assert.ok(/Records Exposed: 296,000/.test(ids['hud-records'].textContent));
-  assert.ok(/CROWN JEWEL BREACHED/.test(ids['console-body'].textContent));
+  assert.ok(/CROWN JEWEL COMPROMISED/.test(ids['console-body'].textContent));
   key('r');
   sel('hardened');
-  ids.defend.click();
-  assert.ok(ids.defend.className.indexOf('running') < 0);
+  ids['defend-live-btn'].click();
+  assert.ok(ids['defend-live-btn'].className.indexOf('running') < 0);
   sel('s3rds');
 });
 
@@ -516,4 +526,178 @@ t('prefers-reduced-motion disables ambient particles and decorative rings', func
   assert.ok(vpKids().some(function (c) { return c.className === 'ambient'; }));
 });
 
-console.log('all ' + pass + ' ui smoke tests passed');
+t('Format button pretty-prints valid JSON with a green badge and reports invalid JSON inline', function () {
+  sel('s3rds');
+  ids.json.value = '{"a":1,"b":[1,2]}';
+  ids['format-btn'].click();
+  assert.strictEqual(ids.json.value, JSON.stringify({ a: 1, b: [1, 2] }, null, 2));
+  assert.strictEqual(ids['format-badge'].textContent, '\u2713 JSON formatted');
+  assert.ok(/show/.test(ids['format-badge'].className));
+  assert.strictEqual(ids.error.textContent, '');
+  ids.json.value = '{bad';
+  ids['format-btn'].click();
+  assert.ok(/^Invalid JSON/.test(ids.error.textContent));
+  assert.strictEqual(ids['format-badge'].textContent, '');
+  sel('s3rds');
+});
+
+t('Hardened fix box is never blank: defaults to the primary choke point, tabs and copy label follow', function () {
+  Object.keys(api.PRESETS).forEach(function (k) {
+    sel(k);
+    ids['tab-json'].click();
+    var open = api.analyze(api.buildGraph(api.PRESETS[k].data), {}).paths.length;
+    if (open) { assert.ok(ids.fix.textContent.length > 20, k + ' blank fix'); JSON.parse(ids.fix.textContent); }
+    ids['tab-terraform'].click();
+    assert.strictEqual(ids.copy.textContent, 'Copy Terraform HCL');
+    assert.strictEqual(ids['tab-terraform'].className, 'tab active');
+    assert.strictEqual(ids['tab-json'].className, 'tab');
+    if (open) assert.ok(/Primary choke point remediation/.test(ids.fix.textContent) && /resource|#/.test(ids.fix.textContent));
+    ids['tab-cli'].click();
+    assert.strictEqual(ids.copy.textContent, 'Copy CLI commands');
+    ids['tab-json'].click();
+    assert.strictEqual(ids.copy.textContent, 'Copy fix JSON');
+  });
+  sel('s3rds');
+});
+
+t('Copy falls back to execCommand when navigator.clipboard is unavailable and flashes Copied', function () {
+  delete global.navigator;
+  sel('s3rds');
+  var before = clicks.length;
+  ids.copy.click();
+  assert.strictEqual(clicks[clicks.length - 1], 'execCommand');
+  assert.ok(clicks.length > before);
+  assert.strictEqual(ids.copy.textContent, '\u2713 Copied!');
+  timeouts.forEach(function (f) { f(); }); timeouts.length = 0;
+  assert.strictEqual(ids.copy.textContent, 'Copy fix JSON');
+});
+
+t('Defend Live restores severed edges, fits the graph, and one click on a red edge or node severs it', function () {
+  sel('s3rds');
+  ids.severall.click();
+  assert.strictEqual(ids.score.textContent, '0');
+  var framedK = viewK();
+  ids.zin.click(); ids.zin.click();
+  ids['defend-live-btn'].click();
+  assert.notStrictEqual(ids.score.textContent, '0', 'severed edges restored');
+  assert.ok(/ defend/.test(ids.hud.className) && /DEFEND LIVE/.test(ids['hud-phase'].textContent));
+  assert.ok(Math.abs(viewK() - framedK) < 1e-9, 'auto-fit');
+  var vp = ids.graph.children[0];
+  var hot = vp.children.filter(function (c) { return /haunted/.test(c.className); })[0];
+  assert.ok(hot, 'red edge present');
+  var s0 = Number(ids.score.textContent);
+  hot.fire('click');
+  assert.ok(Number(ids.score.textContent) < s0, 'edge click severs immediately');
+  var node = ids.graph.children[0].children.filter(function (c) { return /\bnode\b/.test(c.className) && /vuln/.test(c.className); })[0];
+  assert.ok(node, 'red node present');
+  var s1 = Number(ids.score.textContent);
+  node.fire('click');
+  assert.ok(Number(ids.score.textContent) <= s1);
+  key('r');
+});
+
+t('Defend Live while Simulate Breach runs stops the breach and does not collide', function () {
+  sel('s3rds');
+  ids.simulate.click();
+  assert.ok(/running/.test(ids.simulate.className));
+  ids['defend-live-btn'].click();
+  assert.ok(!/running/.test(ids.simulate.className));
+  assert.ok(/running/.test(ids['defend-live-btn'].className));
+  ids.simulate.click();
+  assert.ok(/running/.test(ids.simulate.className) && !/running/.test(ids['defend-live-btn'].className));
+  key('r');
+});
+
+t('Chaos injector toggles mutate the JSON textarea, re-analyze, and flip back cleanly', function () {
+  sel('hardened');
+  assert.strictEqual(ids.score.textContent, '0');
+  var base = ids.json.value;
+  ids['chaos-storage'].click();
+  assert.ok(/chaosExposed/.test(ids.json.value), 'JSON mutated');
+  assert.ok(Number(ids.score.textContent) > 0, 'score re-analyzed');
+  assert.strictEqual(ids['chaos-storage'].attrs['aria-pressed'], 'true');
+  assert.ok(/ on/.test(ids['chaos-storage'].className));
+  ids['chaos-storage'].click();
+  assert.strictEqual(ids.score.textContent, '0');
+  assert.strictEqual(JSON.parse(ids.json.value).nodes.length, JSON.parse(base).nodes.length);
+  ['chaos-perimeter', 'chaos-admin', 'chaos-leak'].forEach(function (id) {
+    ids[id].click();
+    assert.strictEqual(ids[id].attrs['aria-pressed'], 'true', id);
+    ids[id].click();
+    assert.strictEqual(ids[id].attrs['aria-pressed'], 'false', id);
+  });
+  assert.strictEqual(ids.score.textContent, '0');
+  sel('s3rds');
+  var s0 = Number(ids.score.textContent);
+  ids['chaos-perimeter'].click();
+  assert.ok(Number(ids['m-ports'].textContent) >= 1);
+  ids.json.value = '{bad';
+  ids['chaos-admin'].click();
+  assert.ok(/Fix the JSON first/.test(ids['chaos-status'].textContent));
+  sel('s3rds');
+  assert.strictEqual(Number(ids.score.textContent), s0);
+});
+
+t('Attack Surface Metrics grid is live and drops to zero when everything is severed', function () {
+  sel('snapshot');
+  assert.strictEqual(ids['m-ports'].textContent, '2');
+  assert.strictEqual(ids['m-unenc'].textContent, '2');
+  assert.ok(/%$/.test(ids['m-blast'].textContent) && ids['m-blast'].textContent !== '0%');
+  ids.severall.click();
+  assert.strictEqual(ids['m-ports'].textContent, '0');
+  assert.strictEqual(ids['m-blast'].textContent, '0%');
+  sel('s3rds');
+});
+
+t('Blue Team card shows a tailored detection rule and D3FEND controls flip PENDING to ACTIVE', function () {
+  sel('rollback');
+  assert.ok(/T1098\.003/.test(ids['detect-tech'].textContent), ids['detect-tech'].textContent);
+  assert.ok(/SetDefaultPolicyVersion/.test(ids['detect-rule'].textContent));
+  var rows = ids.d3fend.children;
+  assert.strictEqual(rows.length, 3);
+  ['D3-IAMH', 'D3-NSEG', 'D3-SENC'].forEach(function (id, i) { assert.ok(rows[i].textContent.indexOf(id) >= 0, id); });
+  function st(i) { return rows[i].children[rows[i].children.length - 1].textContent; }
+  assert.deepStrictEqual([st(0), st(1), st(2)], ['PENDING', 'PENDING', 'PENDING']);
+  ids.severall.click();
+  rows = ids.d3fend.children;
+  assert.deepStrictEqual([st(0), st(1), st(2)], ['ACTIVE', 'ACTIVE', 'ACTIVE']);
+  ids.restore.click();
+  rows = ids.d3fend.children;
+  assert.strictEqual(st(0), 'PENDING');
+  Object.keys(api.PRESETS).forEach(function (k) { sel(k); assert.ok(ids['detect-rule'].textContent.length > 20, k); });
+  sel('snapshot');
+  assert.ok(/ModifyDBSnapshotAttribute/.test(ids['detect-rule'].textContent) && /T1537/.test(ids['detect-tech'].textContent));
+  var before = clicks.length; delete global.navigator;
+  ids['detect-copy'].click();
+  assert.strictEqual(clicks[clicks.length - 1], 'execCommand');
+  assert.strictEqual(ids['detect-copy'].textContent, '\u2713 Copied!');
+  sel('s3rds');
+});
+
+var asyncDone = (async function () {
+  var made = 0, resumed = 0, osc = 0, order = [];
+  function Ctx() {
+    made++; this.currentTime = 0; this.state = 'suspended'; this.destination = {};
+    this.resume = function () { resumed++; order.push('resume'); var self = this; return Promise.resolve().then(function () { self.state = 'running'; }); };
+    this.createOscillator = function () { osc++; order.push('osc'); return { frequency: { setValueAtTime: function () {}, exponentialRampToValueAtTime: function () {} }, connect: function () {}, start: function () {}, stop: function () {} }; };
+    this.createGain = function () { return { gain: { setValueAtTime: function () {}, exponentialRampToValueAtTime: function () {} }, connect: function () {} }; };
+  }
+  global.window = { webkitAudioContext: Ctx };
+  sel('s3rds');
+  assert.ok(!/active/.test(ids.sfx.className));
+  ids.sfx.click();
+  assert.strictEqual(made, 1, 'created inside the click handler (webkit fallback)');
+  assert.ok(/active/.test(ids.sfx.className) && ids.sfx.textContent === '\uD83D\uDD0A SFX On');
+  await new Promise(function (r) { setImmediate(r); });
+  assert.strictEqual(resumed, 1);
+  assert.ok(osc >= 2 && order.indexOf('resume') < order.indexOf('osc'), 'sonar chime plays after resume');
+  var b4 = osc;
+  ids.severall.click();
+  assert.ok(osc > b4, 'sever plays a cue');
+  ids.sfx.click();
+  assert.ok(!/active/.test(ids.sfx.className));
+  delete global.window;
+  pass++; console.log('ok   SFX toggle creates and resumes AudioContext in the click and plays a sonar chime');
+})();
+
+asyncDone.then(function () { console.log('all ' + pass + ' ui smoke tests passed'); }, function (e) { console.error(e); process.exit(1); });

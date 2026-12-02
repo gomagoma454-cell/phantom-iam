@@ -325,6 +325,143 @@
         ],
         links: []
       }
+    },
+    ssrf: {
+      title: 'EC2 SSRF to IMDSv1 Credential Theft',
+      breach: { records: 106000000, costM: 270, recordsBasis: 'Capital One 2019: about 106 million people affected.', costBasis: 'Capital One: $80M OCC fine plus a $190M class action settlement.' },
+      data: {
+        name: 'EC2 SSRF to IMDSv1 Credential Theft',
+        nodes: [
+          { id: 'web', type: 'ec2', label: 'public-web-app', zone: 'edge', sg: 'sg-web', role: 'ec2-role' },
+          { id: 'fetcher', type: 'ec2', label: 'url-fetcher-svc', zone: 'compute', sg: 'sg-fetcher', role: 'ec2-role' },
+          { id: 'ec2-role', type: 'role', label: 'ec2-instance-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/ec2-instance-role' },
+          { id: 'pii', type: 's3', label: 'customer-pii-bucket', zone: 'crown', arn: 'arn:aws:s3:::customer-pii-bucket', crownJewel: true, encrypted: false, dataClass: 'Customer application records' },
+          { id: 'carddb', type: 'rds', label: 'cardholder-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-CARD/*', sg: 'sg-db', crownJewel: true, encrypted: false },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'imdsv2', type: 'ec2', label: 'imdsv2-hardened-host', zone: 'compute', sg: 'sg-iso', decoy: true },
+          { id: 'applogs', type: 's3', label: 'app-logs', zone: 'data', arn: 'arn:aws:s3:::app-logs', publicRead: false },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
+        ],
+        securityGroups: [
+          { id: 'sg-web', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-fetcher', ingress: [{ port: 8080, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-web' }] },
+          { id: 'sg-waf', ingress: [] },
+          { id: 'sg-iso', ingress: [] }
+        ],
+        iamPolicies: [
+          { role: 'ec2-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::customer-pii-bucket', 'arn:aws:s3:::customer-pii-bucket/*'] },
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-CARD/*' },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' }
+          ] }
+        ],
+        links: []
+      }
+    },
+    rollback: {
+      title: 'IAM Policy Version Rollback Privilege Escalation',
+      breach: { records: 1000000, costM: 4.45, recordsBasis: 'Illustrative: no public breach is attributed to this exact technique.', costBasis: AVG_COST },
+      data: {
+        name: 'IAM Policy Version Rollback Privilege Escalation',
+        nodes: [
+          { id: 'devshare', type: 's3', label: 'dev-tooling-share', zone: 'edge', arn: 'arn:aws:s3:::dev-tooling-share', publicRead: true, contains: ['dev-role'] },
+          { id: 'jump', type: 'ec2', label: 'ops-jump-host', zone: 'edge', sg: 'sg-jump', role: 'ops-role' },
+          { id: 'ops-role', type: 'role', label: 'ops-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/ops-role' },
+          { id: 'dev-role', type: 'role', label: 'dev-pipeline-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/dev-pipeline-role' },
+          { id: 'shadow-admin', type: 'role', label: 'shadow-admin-policy-role', zone: 'identity', privileged: true, arn: 'arn:aws:iam::111122223333:role/shadow-admin-policy-role' },
+          { id: 'ledger', type: 'rds', label: 'prod-ledger-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-LEDGER/*', sg: 'sg-db', crownJewel: true },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'stripe', type: 's3', label: 'stripe-billing-vault', zone: 'crown', arn: 'arn:aws:s3:::stripe-billing-vault', crownJewel: true, dataClass: 'Payment and billing records' },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
+        ],
+        securityGroups: [
+          { id: 'sg-jump', ingress: [{ port: 22, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-db', ingress: [{ port: 5432, cidr: '10.0.0.0/16' }] },
+          { id: 'sg-waf', ingress: [] }
+        ],
+        iamPolicies: [
+          { role: 'ops-role', statements: [
+            { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/dev-pipeline-role' }
+          ] },
+          { role: 'dev-role', statements: [
+            { Effect: 'Allow', Action: ['iam:SetDefaultPolicyVersion', 'iam:ListPolicyVersions'], Resource: '*' }
+          ] },
+          { role: 'shadow-admin', statements: [
+            { Effect: 'Allow', Action: '*', Resource: '*' }
+          ] }
+        ],
+        links: []
+      }
+    },
+    layer: {
+      title: 'Lambda Layer Supply-Chain Poisoning',
+      breach: { records: 29000, costM: 4.45, recordsBasis: 'Codecov: about 29,000 customers potentially affected.', costBasis: AVG_COST },
+      data: {
+        name: 'Lambda Layer Supply-Chain Poisoning',
+        nodes: [
+          { id: 'layers', type: 's3', label: 'public-layer-artifacts', zone: 'edge', arn: 'arn:aws:s3:::public-layer-artifacts', publicRead: true, contains: ['publisher-role'] },
+          { id: 'order-fn', type: 'lambda', label: 'order-api-fn', zone: 'edge', sg: 'sg-fn-url', role: 'order-role' },
+          { id: 'invoice-fn', type: 'lambda', label: 'invoice-render-fn', zone: 'compute', sg: 'sg-fn-url', role: 'order-role' },
+          { id: 'publisher-role', type: 'role', label: 'layer-publisher-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/layer-publisher-role' },
+          { id: 'order-role', type: 'role', label: 'lambda-exec-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/lambda-exec-role' },
+          { id: 'secrets', type: 's3', label: 'secrets-manager-export', zone: 'crown', arn: 'arn:aws:s3:::secrets-manager-export', crownJewel: true, dataClass: 'Secrets and API keys' },
+          { id: 'ordersdb', type: 'rds', label: 'orders-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-ORDERS/*', sg: 'sg-db', crownJewel: true },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
+        ],
+        securityGroups: [
+          { id: 'sg-fn-url', ingress: [{ port: 443, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-fn-url' }] },
+          { id: 'sg-waf', ingress: [] }
+        ],
+        iamPolicies: [
+          { role: 'publisher-role', statements: [
+            { Effect: 'Allow', Action: 'sts:AssumeRole', Resource: 'arn:aws:iam::111122223333:role/lambda-exec-role' }
+          ] },
+          { role: 'order-role', statements: [
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::secrets-manager-export', 'arn:aws:s3:::secrets-manager-export/*'] },
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-ORDERS/*' },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' }
+          ] }
+        ],
+        links: []
+      }
+    },
+    snapshot: {
+      title: 'Public RDS Snapshot Exfiltration',
+      breach: { records: 2000000, costM: 4.45, recordsBasis: 'Illustrative: a full production database restored in an attacker account.', costBasis: AVG_COST },
+      data: {
+        name: 'Public RDS Snapshot Exfiltration',
+        nodes: [
+          { id: 'snap-prod', type: 'rds', label: 'prod-orders-snapshot', zone: 'edge', sg: 'sg-snap', crownJewel: true, encrypted: false, arn: 'arn:aws:rds:us-east-1:111122223333:snapshot:prod-orders-snap', dataClass: 'Full production database copy' },
+          { id: 'snap-analytics', type: 'rds', label: 'analytics-snapshot', zone: 'edge', sg: 'sg-snap', crownJewel: true, encrypted: false, arn: 'arn:aws:rds:us-east-1:111122223333:snapshot:analytics-snap', dataClass: 'Customer analytics copy' },
+          { id: 'export', type: 's3', label: 'snapshot-export-share', zone: 'edge', arn: 'arn:aws:s3:::snapshot-export-share', publicRead: true, contains: ['snap-role'] },
+          { id: 'snap-role', type: 'role', label: 'snapshot-copy-role', zone: 'identity', arn: 'arn:aws:iam::111122223333:role/snapshot-copy-role' },
+          { id: 'scheduler', type: 'lambda', label: 'snapshot-scheduler-fn', zone: 'compute', role: 'snap-role' },
+          { id: 'ordersdb', type: 'rds', label: 'prod-orders-db', zone: 'crown', arn: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-ORDERS/*', sg: 'sg-db', crownJewel: true },
+          { id: 'kms', type: 'kms', label: 'kms-master-keys', zone: 'crown', arn: 'arn:aws:kms:us-east-1:111122223333:key/master', crownJewel: true },
+          { id: 'waf-api', type: 'alb', label: 'waf-protected-api', zone: 'edge', sg: 'sg-waf', decoy: true },
+          { id: 'enc-snap', type: 'rds', label: 'encrypted-private-snapshot', zone: 'data', sg: 'sg-iso', decoy: true },
+          { id: 'audit', type: 's3', label: 'isolated-audit-logs', zone: 'data', arn: 'arn:aws:s3:::isolated-audit-logs', publicRead: false, decoy: true }
+        ],
+        securityGroups: [
+          { id: 'sg-snap', ingress: [{ port: 5432, cidr: '0.0.0.0/0' }] },
+          { id: 'sg-db', ingress: [{ port: 5432, source: 'sg-app' }] },
+          { id: 'sg-waf', ingress: [] },
+          { id: 'sg-iso', ingress: [] }
+        ],
+        iamPolicies: [
+          { role: 'snap-role', statements: [
+            { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-ORDERS/*' },
+            { Effect: 'Allow', Action: 'kms:Decrypt', Resource: 'arn:aws:kms:us-east-1:111122223333:key/master' }
+          ] }
+        ],
+        links: []
+      }
     }
   };
 
@@ -450,6 +587,9 @@
         if (t.id === r.id || t.id === 'internet') return;
         if (t.type === 'role' && t.privileged && iamAllows(pol, r.id, 'iam:AttachRolePolicy', t)) {
           add(r.id, t.id, 'attach-policy', 'iam:AttachRolePolicy', wildcardUse(pol, r.id, 'iam:AttachRolePolicy', t) ? 26 : 22);
+        }
+        if (t.type === 'role' && t.privileged && iamAllows(pol, r.id, 'iam:SetDefaultPolicyVersion', t)) {
+          add(r.id, t.id, 'attach-policy', 'iam:SetDefaultPolicyVersion', 24);
         }
         if (t.type === 'role' && t.privileged && iamAllows(pol, r.id, 'iam:PassRole', t)) {
           var wild = wildcardUse(pol, r.id, 'iam:PassRole', t);
@@ -988,10 +1128,10 @@
   }
 
   /* Pure fit: view {x,y,k} that centers bounds inside W x H. Never zooms in past 1 or out past 0.3. */
-  function fitView(bounds, W, H, pad) {
+  function fitView(bounds, W, H, pad, maxK) {
     pad = pad === undefined ? 6 : pad;
     var bw = Math.max(1, bounds.maxX - bounds.minX), bh = Math.max(1, bounds.maxY - bounds.minY);
-    var k = Math.max(0.3, Math.min(1, (W - 2 * pad) / bw, (H - 2 * pad) / bh));
+    var k = Math.max(0.3, Math.min(maxK || 1, (W - 2 * pad) / bw, (H - 2 * pad) / bh));
     return { x: (W - bw * k) / 2 - bounds.minX * k, y: (H - bh * k) / 2 - bounds.minY * k, k: k };
   }
 
@@ -1096,6 +1236,38 @@
       impact: 'Code Spaces said it could not recover and shut down permanently. No exact dollar figure is claimed here.',
       lesson: 'Keep backups in a separate account with delete protection, and protect console access with MFA and least privilege.',
       fidelity: 'Analogical match: the simulation shows leaked admin credentials reaching backups and the production database.'
+    },
+    ssrf: {
+      name: 'Capital One AWS Breach: SSRF to Instance Metadata Credentials', year: '2019',
+      badges: ['SSRF through a misconfigured WAF', 'IMDSv1 credential theft', 'Over-permissioned role', '$270M in fines and settlements'],
+      whatHappened: 'An attacker exploited a server-side request forgery flaw in a misconfigured web application firewall running on an EC2 instance. They made the server call the instance metadata service at 169.254.169.254, which handed back temporary credentials for the instance role. That role was allowed to list and read many S3 buckets, so the attacker copied the data out.',
+      impact: 'Capital One disclosed that about 106 million people in the US and Canada were affected. It paid an $80M penalty to the OCC and agreed to a $190M class action settlement, about $270M in total.',
+      lesson: 'Require IMDSv2 on every instance, block SSRF at the application, and give instance roles only the buckets they truly need.',
+      fidelity: 'Close match: the simulation shows an Internet-facing server whose instance role credentials open storage and databases.'
+    },
+    rollback: {
+      name: 'IAM Policy Version Rollback (Shadow Admin) Research Precedent', year: '2018',
+      badges: ['Shadow admin', 'iam:SetDefaultPolicyVersion', 'Privilege escalation', 'No single named breach'],
+      whatHappened: 'Rhino Security Labs documented that a principal holding only iam:SetDefaultPolicyVersion can flip a managed policy back to an older, more permissive version it did not write. If an old version once granted admin rights, the attacker becomes an administrator without creating any new policy. No public breach is attributed to this exact technique here.',
+      impact: 'No dollar figure is claimed. Over-permissive IAM roles were central to the 2019 Capital One breach (about $270M), which shows how costly quiet privilege escalation can be.',
+      lesson: 'Delete old policy versions, treat iam:SetDefaultPolicyVersion and iam:CreatePolicyVersion as admin-equivalent, and alert on any change of a default policy version.',
+      fidelity: 'Analogical match: the simulation models the rollback as an escalation edge to an admin role. It is based on published research, not a single incident.'
+    },
+    layer: {
+      name: 'Codecov Bash Uploader Supply-Chain Compromise', year: '2021',
+      badges: ['Poisoned dependency', 'Secrets exfiltrated', 'CI environment variables', 'Supply-chain attack'],
+      whatHappened: 'Attackers modified Codecov\'s Bash Uploader script so that it sent the environment variables of its users\' CI runs, including credentials and tokens, to a server they controlled. Customers ran the tampered script for about two months without noticing. A poisoned Lambda layer works the same way: every function that loads the layer runs the attacker\'s code with the function\'s role.',
+      impact: 'Codecov said about 29,000 customers could have been affected. No single regulatory fine is claimed here.',
+      lesson: 'Pin and verify layer and package hashes, restrict who can publish layer versions, and keep function roles away from broad secrets access.',
+      fidelity: 'Analogical match: Codecov was a CI script, not a Lambda layer. The simulation shows the same idea, trusted code that leaks the credentials it runs with.'
+    },
+    snapshot: {
+      name: 'Imperva Cloud WAF Database Snapshot Exposure and Public Snapshot Findings', year: '2019',
+      badges: ['Database snapshot exposed', 'Stolen AWS API key', 'Customer API keys and certificates', 'Cross-account restore'],
+      whatHappened: 'Imperva disclosed that a database snapshot containing email addresses, hashed and salted passwords, API keys and SSL certificates for a subset of its Cloud WAF customers had been exposed after an AWS API key was stolen. Separately, researchers have repeatedly found cloud snapshots shared publicly that anyone with an AWS account can copy and restore into their own account.',
+      impact: 'Imperva said a subset of its Cloud WAF customers were affected and asked them to rotate keys and certificates. No exact dollar figure is claimed here.',
+      lesson: 'Never share snapshots publicly, encrypt them with a customer-managed key that the outside world cannot use, and alert on ModifyDBSnapshotAttribute.',
+      fidelity: 'Analogical match: Imperva\'s snapshot was exposed through a stolen key rather than a public share. The simulation shows the public-share variant.'
     }
   };
 
@@ -1164,6 +1336,38 @@
       oneClick: 'Sever the Internet to ops-config-share edge by blocking public access, then rotate the console admin credentials and move backups to a separate account.',
       oneClickEdge: 'internet>ops-config:public-s3',
       celebrate: 'The drawer is locked. The master key is safe, so the backups stay safe too.'
+    },
+    ssrf: {
+      analogy: 'Think of a hotel front desk (public-web-app) that will phone any number a guest asks for. A stranger asks it to call the staff-only switchboard (the metadata service at 169.254.169.254), and the switchboard cheerfully reads out the master key code (ec2-instance-role). The stranger then walks into the records room (customer-pii-bucket) and the card vault (cardholder-db).',
+      steps: ['A stranger sends a crafted request to the public web app.', 'The app is tricked into calling the instance metadata service and returns the role credentials.', 'The stranger uses the stolen credentials from their own laptop.', 'They read the customer bucket, the card database and the key service.'],
+      consequence: 'Mass data theft: one forgotten server setting turns a web request into the full permissions of the instance role, as in the 2019 Capital One breach.',
+      oneClick: 'Sever the public-web-app to ec2-instance-role credential edge by enforcing IMDSv2 (HttpTokens required, hop limit 1) and then trim the role to the buckets it needs.',
+      oneClickEdge: 'web>ec2-role:assume',
+      celebrate: 'The switchboard now demands a secret handshake. A stolen web request can no longer fetch the master key.'
+    },
+    rollback: {
+      analogy: 'Think of a company handbook that keeps every old edition. One employee is allowed only to choose which edition is the official one. They pick a years-old edition that says "interns may open the vault" (shadow-admin-policy-role) and walk straight in.',
+      steps: ['A stranger reads the public dev tooling share and finds pipeline role credentials.', 'They notice the role may set the default version of a managed policy.', 'They roll the policy back to an old admin-level version and become an administrator.', 'As admin they read the ledger database, the keys and the billing vault.'],
+      consequence: 'Silent admin takeover: no new policy is created, so the change looks routine while the attacker gains the keys to everything.',
+      oneClick: 'Sever the dev-pipeline-role to shadow-admin escalation edge by removing iam:SetDefaultPolicyVersion and deleting old non-default policy versions.',
+      oneClickEdge: 'dev-role>shadow-admin:attach-policy',
+      celebrate: 'The old editions are shredded. Nobody can pick an outdated rule book to give themselves the keys.'
+    },
+    layer: {
+      analogy: 'Think of a restaurant chain that buys a shared spice mix (the Lambda layer) for every kitchen. A saboteur swaps the shared supplier\'s mix for a poisoned one. Every kitchen cooks with it and quietly mails a copy of the safe combination (lambda-exec-role credentials) to the saboteur.',
+      steps: ['A stranger reads the public layer artifacts bucket and finds publisher credentials.', 'They publish a new layer version with a hidden credential stealer.', 'Order and invoice functions load the poisoned layer and run it with the execution role.', 'The stolen role reads the secrets export, the orders database and the keys.'],
+      consequence: 'Supply-chain breach: one tainted dependency compromises every function that loads it and exposes the secrets they can reach.',
+      oneClick: 'Sever the Internet to public-layer-artifacts edge by blocking public access, then restrict who can publish layer versions and pin layer hashes.',
+      oneClickEdge: 'internet>layers:public-s3',
+      celebrate: 'The supplier door is locked. Only checked ingredients reach the kitchens, so the safe combination stays secret.'
+    },
+    snapshot: {
+      analogy: 'Think of photocopying your whole filing cabinet and leaving the copy on a table in the lobby with a sign saying "anyone may take this". A stranger takes the copy home (restores the snapshot in their own AWS account) and reads every record at leisure.',
+      steps: ['A stranger finds database snapshots shared with all AWS accounts.', 'They copy the snapshot into their own account and restore it.', 'They read the full customer data, no password needed.', 'They also grab credentials from the open export share and reach the live database and keys.'],
+      consequence: 'Complete database exfiltration: a restored snapshot is a perfect offline copy, and nothing in your own logs shows the data being read.',
+      oneClick: 'Sever the Internet to snapshot-export-share edge by blocking public access, then make the snapshots private and encrypt them with a customer-managed key.',
+      oneClickEdge: 'internet>export:public-s3',
+      celebrate: 'The lobby copy is gone. Snapshots are private and encrypted, so a restore in a stranger\'s account fails.'
     }
   };
 
@@ -1205,7 +1409,7 @@
   var PHASE_NAMES = ['Recon & Perimeter Sweep', 'Foothold & Credential Theft', 'Parallel Lateral Movement', 'Crown Jewel Exfiltration'];
   var PHASE_IDS = ['recon', 'foothold', 'lateral', 'exfil'];
   var PLAN_MS = { recon: 1400, foothold: 1600, firstHop: 1000, hop: 900, lateralPad: 300, exfil: 2400 };
-  var DEFEND_HOP_MS = 3000;
+  var DEFEND_HOP_MS = 2500;
 
   function buildPhasePlan(paths, graph, severed) {
     severed = severed || {};
@@ -1261,8 +1465,9 @@
     return (path || []).map(function (e, i) { return { hop: i, edgeId: e.id, from: e.from, to: e.to, startMs: i * step, endMs: (i + 1) * step }; });
   }
 
-  var BANNER_CONTAINED = '\uD83D\uDEE1\uFE0F BREACH CONTAINED \u2014 Attack Neutralized';
-  var BANNER_BREACHED = '\uD83D\uDC80 CROWN JEWEL BREACHED \u2014 Try Severing the Choke Point Faster';
+  var BANNER_CONTAINED = '\uD83D\uDEE1\uFE0F BREACH CONTAINED! Crown Jewels Saved';
+  var BANNER_BREACHED = '\uD83D\uDC80 CROWN JEWEL COMPROMISED!';
+  var BANNER_DEFEND = '\uD83D\uDEE1\uFE0F DEFEND LIVE: Click & Sever the Critical Choke Point before the attacker reaches the Crown Jewel!';
 
   /* state: { paths: [{ blocked, reached }], elapsedMs } */
   function defendOutcome(st) {
@@ -1273,6 +1478,9 @@
   }
 
   var SFX_PLANS = {
+    sonar: [{ type: 'sine', freq: 1320, endFreq: 1320, dur: 0.35, gain: 0.08, delay: 0 }, { type: 'sine', freq: 880, endFreq: 880, dur: 0.5, gain: 0.05, delay: 0.18 }],
+    win: [{ type: 'sine', freq: 523, endFreq: 523, dur: 0.18, gain: 0.07, delay: 0 }, { type: 'sine', freq: 659, endFreq: 659, dur: 0.18, gain: 0.07, delay: 0.16 }, { type: 'sine', freq: 784, endFreq: 784, dur: 0.4, gain: 0.07, delay: 0.32 }],
+    lose: [{ type: 'sawtooth', freq: 440, endFreq: 110, dur: 0.6, gain: 0.06, delay: 0 }, { type: 'square', freq: 220, endFreq: 70, dur: 0.6, gain: 0.04, delay: 0.2 }],
     recon: [{ type: 'sine', freq: 1200, endFreq: 800, dur: 0.5, gain: 0.06, delay: 0 }, { type: 'sine', freq: 1200, endFreq: 800, dur: 0.5, gain: 0.025, delay: 0.25 }],
     zap: [{ type: 'sawtooth', freq: 900, endFreq: 120, dur: 0.18, gain: 0.05, delay: 0 }, { type: 'square', freq: 1800, endFreq: 400, dur: 0.1, gain: 0.025, delay: 0.04 }],
     shield: [{ type: 'square', freq: 140, endFreq: 90, dur: 0.12, gain: 0.05, delay: 0 }, { type: 'triangle', freq: 520, endFreq: 260, dur: 0.2, gain: 0.05, delay: 0.1 }],
@@ -1283,12 +1491,177 @@
     return p ? p.map(function (t) { return { type: t.type, freq: t.freq, endFreq: t.endFreq, dur: t.dur, gain: t.gain, delay: t.delay }; }) : [];
   }
 
-  var api = { PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
+  /* ---------- chaos injector, attack surface metrics, blue team detection (pure, no DOM) ---------- */
+  var CHAOS_KEYS = ['storage', 'perimeter', 'admin', 'leak'];
+  var CHAOS_SID = 'ChaosWildcardAdmin';
+
+  function cloneData(d) { return JSON.parse(JSON.stringify(d)); }
+
+  function chaosActive(d) {
+    var nodes = arr(d && d.nodes), sgs = arr(d && d.securityGroups), pols = arr(d && d.iamPolicies);
+    return {
+      storage: nodes.some(function (n) { return n.chaosExposed; }),
+      perimeter: sgs.some(function (g) { return arr(g.ingress).some(function (r) { return r.chaos; }); }),
+      admin: pols.some(function (p) { return arr(p.statements).some(function (s) { return s.Sid === CHAOS_SID; }); }),
+      leak: nodes.some(function (n) { return n.chaosLeak && n.chaosLeak.length; })
+    };
+  }
+
+  /* Returns { data, changed }. Turning a toggle off removes exactly what turning it on injected. */
+  function applyChaos(d, key, on) {
+    var out = cloneData(d), changed = false, nodes = arr(out.nodes);
+    var live = function (n) { return !n.decoy; };
+    if (key === 'storage') {
+      nodes.forEach(function (n) {
+        if (on && live(n) && n.type === 's3' && !n.publicRead) { n.publicRead = true; n.chaosExposed = true; changed = true; }
+        else if (on && live(n) && n.type === 'azure-blob' && n.publicAccess !== 'blob' && n.publicAccess !== 'container') { n.publicAccess = 'blob'; n.chaosExposed = true; changed = true; }
+        else if (!on && n.chaosExposed) {
+          if (n.type === 's3') { if (!(n.chaosLeak && n.chaosLeak.length)) n.publicRead = false; } else n.publicAccess = 'none';
+          delete n.chaosExposed; changed = true;
+        }
+      });
+    } else if (key === 'perimeter') {
+      var used = {};
+      nodes.forEach(function (n) { if (live(n) && n.sg) used[n.sg] = true; });
+      arr(out.securityGroups).forEach(function (g) {
+        g.ingress = arr(g.ingress);
+        if (on && used[g.id] && !g.ingress.some(function (r) { return isOpenCidr(r.cidr); })) { g.ingress.push({ port: 22, cidr: '0.0.0.0/0', chaos: true }); changed = true; }
+        else if (!on && g.ingress.some(function (r) { return r.chaos; })) { g.ingress = g.ingress.filter(function (r) { return !r.chaos; }); changed = true; }
+      });
+    } else if (key === 'admin') {
+      out.iamPolicies = arr(out.iamPolicies);
+      nodes.forEach(function (n) {
+        if (n.type !== 'role' || !live(n)) return;
+        var entry = out.iamPolicies.filter(function (p) { return p.role === n.id; })[0];
+        if (on && !n.privileged) {
+          if (!entry) { entry = { role: n.id, chaos: true, statements: [] }; out.iamPolicies.push(entry); }
+          entry.statements = arr(entry.statements);
+          if (!entry.statements.some(function (s) { return s.Sid === CHAOS_SID; })) { entry.statements.push({ Sid: CHAOS_SID, Effect: 'Allow', Action: '*', Resource: '*' }); changed = true; }
+        }
+      });
+      if (!on) {
+        out.iamPolicies.forEach(function (p) {
+          var before = arr(p.statements).length;
+          p.statements = arr(p.statements).filter(function (s) { return s.Sid !== CHAOS_SID; });
+          if (p.statements.length !== before) changed = true;
+        });
+        out.iamPolicies = out.iamPolicies.filter(function (p) { return !(p.chaos && !p.statements.length); });
+      }
+    } else if (key === 'leak') {
+      var roles = nodes.filter(function (n) { return n.type === 'role' && live(n) && !n.privileged; });
+      if (on) {
+        var bucket = nodes.filter(function (n) { return n.type === 's3' && live(n) && !(n.chaosLeak && n.chaosLeak.length); })[0];
+        var victim = bucket && roles.filter(function (r) { return arr(bucket.contains).indexOf(r.id) < 0; })[0];
+        if (bucket && victim) {
+          bucket.contains = arr(bucket.contains).concat([victim.id]);
+          bucket.chaosLeak = [victim.id];
+          if (!bucket.publicRead) { bucket.publicRead = true; bucket.chaosLeakPublic = true; }
+          changed = true;
+        }
+      } else {
+        nodes.forEach(function (n) {
+          if (!(n.chaosLeak && n.chaosLeak.length)) return;
+          n.contains = arr(n.contains).filter(function (r) { return n.chaosLeak.indexOf(r) < 0; });
+          if (!n.contains.length) delete n.contains;
+          if (n.chaosLeakPublic && !n.chaosExposed) n.publicRead = false;
+          delete n.chaosLeak; delete n.chaosLeakPublic; changed = true;
+        });
+      }
+    }
+    return { data: out, changed: changed };
+  }
+
+  var PRIV_ESC_ACTIONS = ['iam:PassRole', 'iam:AttachRolePolicy', 'iam:SetDefaultPolicyVersion', 'iam:CreatePolicyVersion'];
+
+  function attackSurface(d, graph, analysis, severed) {
+    severed = severed || {};
+    var ports = graph.edges.filter(function (e) { return e.kind === 'open-sg' && !severed[e.id]; }).length;
+    var overPriv = 0;
+    graph.nodes.forEach(function (n) {
+      if (n.type !== 'role' || n.decoy) return;
+      var bad = arr(d && d.iamPolicies).some(function (p) {
+        return p.role === n.id && arr(p.statements).some(function (s) {
+          if (s.Effect !== 'Allow') return false;
+          var acts = arr(s.Action), wildRes = arr(s.Resource).indexOf('*') >= 0;
+          return acts.some(function (a) { return a === '*' || /:\*$/.test(a); }) || (wildRes && acts.some(function (a) { return PRIV_ESC_ACTIONS.indexOf(a) >= 0; }));
+        });
+      });
+      if (bad) overPriv++;
+    });
+    var unenc = graph.nodes.filter(function (n) { return n.crownJewel && n.encrypted === false; }).length;
+    var reached = {};
+    analysis.paths.forEach(function (p) { p.forEach(function (e) { if (e.to !== 'internet') reached[e.to] = true; }); });
+    var denom = Math.max(1, graph.nodes.length - 1);
+    return { ports: ports, overPrivileged: overPriv, unencrypted: unenc, blastPct: Math.round(100 * Object.keys(reached).length / denom) };
+  }
+
+  var D3_CONTROLS = [
+    { id: 'D3-IAMH', name: 'Identity & Access Hardening', desc: 'Remove escalation, role assumption and leaked credential edges.', kinds: ['assume', 'assume-role', 'passrole', 'attach-policy', 'irsa', 'rbac', 'leaked-creds'] },
+    { id: 'D3-NSEG', name: 'Network Segmentation', desc: 'Close open perimeters and broad internal paths.', kinds: ['open-sg', 'network'] },
+    { id: 'D3-SENC', name: 'Storage Encryption & Access Control', desc: 'Block public storage and unauthorized data reads.', kinds: ['public-s3', 'public-blob', 'iam-data'] }
+  ];
+
+  /* ACTIVE when every exploitable edge in the control's class is severed (or the class has none). */
+  function d3fendStatus(graph, analysis, severed) {
+    severed = severed || {};
+    return D3_CONTROLS.map(function (c) {
+      var edges = graph.edges.filter(function (e) { return analysis.vuln[e.id] && c.kinds.indexOf(e.kind) >= 0; });
+      var done = edges.filter(function (e) { return severed[e.id]; }).length;
+      return { id: c.id, name: c.name, desc: c.desc, total: edges.length, severed: done, status: done === edges.length ? 'ACTIVE' : 'PENDING' };
+    });
+  }
+
+  var DETECT_TECH = { 'T1195.002': { id: 'T1195.002', name: 'Supply Chain Compromise: Compromise Software Supply Chain', tactic: 'Initial Access' }, 'T1537': { id: 'T1537', name: 'Transfer Data to Cloud Account', tactic: 'Exfiltration' } };
+  function techOf(id) { return DETECT_TECH[id] || MITRE[id] || { id: id, name: id, tactic: '' }; }
+  function qs(v) { return String(v === undefined || v === null ? '' : v).replace(/[^\w .:\/@*-]/g, ''); }
+
+  var DETECT_BY_KIND = {
+    'public-s3': function (f, t) { return { tech: 'T1530', title: 'Anonymous reads of a public bucket', q: 'fields @timestamp, eventName, sourceIPAddress, requestParameters.bucketName\n| filter eventSource = "s3.amazonaws.com" and requestParameters.bucketName = "' + qs(t.label) + '"\n| filter userIdentity.accountId = "ANONYMOUS_PRINCIPAL"\n| stats count(*) as reads by sourceIPAddress\n| sort reads desc' }; },
+    'public-blob': function (f, t) { return { tech: 'T1530', title: 'Anonymous blob listing', q: '// Microsoft Sentinel (KQL)\nStorageBlobLogs\n| where AccountName == "' + qs(t.label) + '" and AuthenticationType == "Anonymous"\n| summarize reads = count() by CallerIpAddress, OperationName\n| order by reads desc' }; },
+    'leaked-creds': function (f, t) { return { tech: 'T1552.001', title: 'Credential files read from a public bucket', q: 'fields @timestamp, eventName, sourceIPAddress, requestParameters.key\n| filter eventSource = "s3.amazonaws.com" and eventName = "GetObject" and requestParameters.bucketName = "' + qs(f.label) + '"\n| filter requestParameters.key like /cred|secret|\\.env|key/\n| sort @timestamp desc' }; },
+    'assume': function (f, t) { return { tech: 'T1552.005', title: 'Instance role credentials used outside the VPC', q: 'fields @timestamp, eventName, sourceIPAddress, userIdentity.arn\n| filter userIdentity.type = "AssumedRole" and userIdentity.arn like /' + qs(t.label) + '/\n| filter sourceIPAddress not like /^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)/\n| stats count(*) as calls by sourceIPAddress, eventName\n| sort calls desc' }; },
+    'assume-role': function (f, t) { return { tech: 'T1078.004', title: 'Unexpected AssumeRole into a privileged role', q: 'fields @timestamp, userIdentity.arn, sourceIPAddress, requestParameters.roleArn\n| filter eventSource = "sts.amazonaws.com" and eventName = "AssumeRole" and requestParameters.roleArn like /' + qs(t.label) + '/\n| stats count(*) as n by userIdentity.arn, sourceIPAddress\n| sort n desc' }; },
+    'irsa': function (f, t) { return { tech: 'T1078.004', title: 'Web identity token exchanged for a cloud role', q: 'fields @timestamp, userIdentity.arn, sourceIPAddress\n| filter eventName = "AssumeRoleWithWebIdentity" and requestParameters.roleArn like /' + qs(t.label) + '/\n| stats count(*) as n by sourceIPAddress' }; },
+    'passrole': function (f, t) { return { tech: 'T1098.003', title: 'PassRole to a privileged role', q: 'fields @timestamp, eventName, userIdentity.arn, requestParameters.iamInstanceProfile.name\n| filter eventSource in ["ec2.amazonaws.com", "lambda.amazonaws.com"] and eventName in ["RunInstances", "CreateFunction20150331", "AssociateIamInstanceProfile"]\n| filter requestParameters.iamInstanceProfile.name like /' + qs(t.label) + '/\n| sort @timestamp desc' }; },
+    'attach-policy': function (f, t) { return { tech: 'T1098.003', title: 'Admin policy attached or policy version changed', q: 'fields @timestamp, eventName, userIdentity.arn, requestParameters.policyArn, requestParameters.versionId\n| filter eventSource = "iam.amazonaws.com" and eventName in ["AttachRolePolicy", "SetDefaultPolicyVersion", "CreatePolicyVersion"]\n| sort @timestamp desc' }; },
+    'open-sg': function (f, t, e) { var admin = [22, 3389].indexOf(Number(e.port)) >= 0; return { tech: admin ? 'T1133' : 'T1190', title: 'Internet traffic accepted on tcp/' + qs(e.port) + ' to ' + qs(t.label), q: 'fields @timestamp, srcAddr, dstAddr, dstPort, action\n| filter dstPort = ' + (Number(e.port) || 443) + ' and action = "ACCEPT"\n| filter srcAddr not like /^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)/\n| stats count(*) as flows by srcAddr\n| sort flows desc' }; },
+    'network': function (f, t, e) { return { tech: 'T1021', title: 'Lateral connections from ' + qs(f.label) + ' to ' + qs(t.label), q: 'fields @timestamp, srcAddr, dstAddr, dstPort, action\n| filter dstPort = ' + (Number(e.port) || 22) + ' and action = "ACCEPT"\n| stats count(*) as flows by srcAddr, dstAddr\n| sort flows desc' }; },
+    'iam-data': function (f, t) {
+      if (t.type === 'kms') return { tech: 'T1078.004', title: 'Key decrypt calls by ' + qs(f.label), q: 'fields @timestamp, eventName, userIdentity.arn, sourceIPAddress\n| filter eventSource = "kms.amazonaws.com" and eventName = "Decrypt" and userIdentity.arn like /' + qs(f.label) + '/\n| stats count(*) as decrypts by sourceIPAddress\n| sort decrypts desc' };
+      if (t.type === 'rds') return { tech: 'T1078.004', title: 'Database snapshot or export activity', q: 'fields @timestamp, eventName, userIdentity.arn, sourceIPAddress\n| filter eventSource = "rds.amazonaws.com" and eventName in ["CreateDBSnapshot", "CopyDBSnapshot", "StartExportTask"]\n| sort @timestamp desc' };
+      return { tech: 'T1530', title: 'Bulk reads by ' + qs(f.label), q: 'fields @timestamp, eventName, userIdentity.arn, requestParameters.bucketName\n| filter eventSource = "s3.amazonaws.com" and eventName = "GetObject" and requestParameters.bucketName = "' + qs(t.label) + '"\n| stats count(*) as objects by userIdentity.arn\n| sort objects desc' };
+    },
+    'rbac': function (f, t) { return { tech: 'T1555.006', title: 'Key Vault secret reads', q: '// Microsoft Sentinel (KQL)\nAzureDiagnostics\n| where ResourceProvider == "MICROSOFT.KEYVAULT" and Resource =~ "' + qs(t.label) + '" and OperationName in ("SecretGet", "SecretList")\n| summarize reads = count() by CallerIPAddress, identity_claim_appid_g\n| order by reads desc' }; }
+  };
+
+  /* Scenario specific rules keep the tailored MITRE technique and event names for the four newest scenarios. */
+  var DETECT_BY_PRESET = {
+    ssrf: function (g) { return { tech: 'T1552.005', title: 'IMDSv1 credential theft: role credentials used from outside the VPC', q: 'fields @timestamp, eventName, sourceIPAddress, userIdentity.arn\n| filter userIdentity.type = "AssumedRole" and userIdentity.arn like /ec2-instance-role/\n| filter sourceIPAddress not like /^(10\\.|172\\.(1[6-9]|2[0-9]|3[01])\\.|192\\.168\\.)/\n| filter eventName in ["ListBuckets", "GetCallerIdentity", "ListObjects", "GetObject"]\n| stats count(*) as calls by sourceIPAddress, eventName\n| sort calls desc' }; },
+    rollback: function (g) { return { tech: 'T1098.003', title: 'Default policy version rolled back (shadow admin)', q: 'fields @timestamp, userIdentity.arn, requestParameters.policyArn, requestParameters.versionId, sourceIPAddress\n| filter eventSource = "iam.amazonaws.com" and eventName = "SetDefaultPolicyVersion"\n| sort @timestamp desc' }; },
+    layer: function (g) { return { tech: 'T1195.002', title: 'New Lambda layer version published or attached', q: 'fields @timestamp, eventName, userIdentity.arn, requestParameters.layerName, requestParameters.functionName\n| filter eventSource = "lambda.amazonaws.com" and eventName like /PublishLayerVersion|UpdateFunctionConfiguration/\n| sort @timestamp desc\n\n# Follow-up: secret reads by the function role\nfields @timestamp, userIdentity.arn, sourceIPAddress\n| filter eventSource = "secretsmanager.amazonaws.com" and eventName = "GetSecretValue" and userIdentity.arn like /lambda-exec-role/\n| stats count(*) as reads by sourceIPAddress' }; },
+    snapshot: function (g) { return { tech: 'T1537', title: 'Snapshot shared publicly or with an external account', q: 'fields @timestamp, userIdentity.arn, requestParameters.dBSnapshotIdentifier, requestParameters.attributeName, requestParameters.valuesToAdd.0\n| filter eventSource = "rds.amazonaws.com" and eventName = "ModifyDBSnapshotAttribute"\n| filter requestParameters.attributeName = "restore" and requestParameters.valuesToAdd.0 not like /^1111/\n| sort @timestamp desc' }; }
+  };
+
+  function detectionFor(presetKey, graph, analysis) {
+    var spec = null;
+    if (presetKey && DETECT_BY_PRESET[presetKey]) spec = DETECT_BY_PRESET[presetKey](graph);
+    else {
+      var st = presetKey && STORIES[presetKey], edge = null;
+      if (st && st.oneClickEdge) edge = graph.edges.filter(function (e) { return e.id === st.oneClickEdge; })[0];
+      if (!edge && analysis.choke.edges.length) edge = graph.edges.filter(function (e) { return e.id === analysis.choke.edges[0].id; })[0];
+      if (edge && DETECT_BY_KIND[edge.kind]) spec = DETECT_BY_KIND[edge.kind](graph.byId[edge.from], graph.byId[edge.to], edge);
+    }
+    if (!spec) return { technique: null, title: 'No open attack path, no detection needed', query: '# Nothing to detect: no exploitable path reaches a crown jewel.\n# Keep CloudTrail, VPC Flow Logs and GuardDuty enabled as a baseline.' };
+    var tech = techOf(spec.tech);
+    return { technique: tech, title: spec.title, query: '# MITRE ATT&CK ' + tech.id + ' ' + tech.name + '\n# CloudWatch Logs Insights: ' + spec.title + '\n' + spec.q };
+  }
+
+  var api = { chaosActive: chaosActive, applyChaos: applyChaos, attackSurface: attackSurface, d3fendStatus: d3fendStatus, detectionFor: detectionFor, D3_CONTROLS: D3_CONTROLS, CHAOS_KEYS: CHAOS_KEYS, PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
     ZONES: ZONES, ZONE_ORDER: ZONE_ORDER, TYPE_ICON: TYPE_ICON, zoneOf: zoneOf, zoneLanes: zoneLanes, graphBounds: graphBounds, fitView: fitView, downstreamCount: downstreamCount,
     exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport,
     buildPhasePlan: buildPhasePlan, phaseAt: phaseAt, damageAt: damageAt, defendTimeline: defendTimeline, defendOutcome: defendOutcome, sfxPlan: sfxPlan,
-    BANNER_CONTAINED: BANNER_CONTAINED, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
+    BANNER_CONTAINED: BANNER_CONTAINED, BANNER_DEFEND: BANNER_DEFEND, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
 
@@ -1322,9 +1695,10 @@
     if (v) { $('error').textContent = 'Schema error: ' + v; return false; }
     $('error').textContent = '';
     stopSim(true);
-    state.graph = buildGraph(d); state.severed = {}; state.sel = null;
+    state.graph = buildGraph(d); state.data = d; state.severed = {}; state.sel = null;
     state.view = currentFit();
     var first = analyze(state.graph, {});
+    state.primary = first.choke.top.length ? first.choke.top[0] : (first.choke.edges.length ? first.choke.edges[0].id : null);
     state.initialScore = first.score; state.initialPaths = first.paths.length;
     state.storyKey = PRESETS[state.presetKey] && JSON.stringify(d) === JSON.stringify(PRESETS[state.presetKey].data) ? state.presetKey : null;
     refresh();
@@ -1358,6 +1732,47 @@
     a.choke.nodes.slice(0, 5).forEach(function (n) {
       var row = html('div', n.critical ? 'choke-item' : '', n.label + ': on ' + n.count + ' of ' + a.choke.totalPaths + ' paths', box);
       if (n.critical) html('span', 'badge-critical', 'CRITICAL CHOKE POINT', row);
+    });
+  }
+
+  var CHAOS_LABEL = { storage: 'Expose Storage Publicly', perimeter: 'Open Perimeter 0.0.0.0/0', admin: 'Grant Wildcard Admin (*:*)', leak: 'Leak Creds in Bucket/Repo' };
+
+  function renderChaos() {
+    var act = chaosActive(state.data);
+    CHAOS_KEYS.forEach(function (k) {
+      var b = $('chaos-' + k);
+      b.className = 'chaos-btn' + (act[k] ? ' on' : '');
+      b.setAttribute('aria-pressed', act[k] ? 'true' : 'false');
+    });
+    var m = attackSurface(state.data, state.graph, state.analysis, state.severed);
+    function put(id, v, hot) { var e = $(id); e.textContent = v; e.className = 'mval' + (hot ? ' hot' : ''); }
+    put('m-ports', m.ports, m.ports > 0); put('m-roles', m.overPrivileged, m.overPrivileged > 0);
+    put('m-unenc', m.unencrypted, m.unencrypted > 0); put('m-blast', m.blastPct + '%', m.blastPct >= 50);
+  }
+
+  function toggleChaos(key) {
+    var d;
+    try { d = JSON.parse($('json').value); } catch (err) { $('chaos-status').textContent = 'Fix the JSON first: ' + err.message; return; }
+    var on = !chaosActive(d)[key], r = applyChaos(d, key, on);
+    if (!r.changed) { $('chaos-status').textContent = 'Nothing to ' + (on ? 'inject' : 'remove') + ' for "' + CHAOS_LABEL[key] + '" in this topology.'; return; }
+    $('json').value = JSON.stringify(r.data, null, 2);
+    if (!loadText()) return;
+    $('chaos-status').textContent = (on ? 'Injected: ' : 'Removed: ') + CHAOS_LABEL[key] + '. Score is now ' + state.analysis.score + '.';
+    logLine(on ? 'bad' : 'info', '[chaos] ' + (on ? 'injected ' : 'removed ') + CHAOS_LABEL[key] + ', ' + state.analysis.paths.length + ' open path(s)');
+  }
+
+  function renderBlue() {
+    var g = state.graph, a = state.analysis, key = PRESETS[state.presetKey] && g.name === PRESETS[state.presetKey].data.name ? state.presetKey : null;
+    var det = detectionFor(key, g, a);
+    $('detect-tech').textContent = det.technique ? 'MITRE ATT&CK ' + det.technique.id + ': ' + det.technique.name + ' (' + det.technique.tactic + ')' : det.title;
+    $('detect-rule').textContent = det.query;
+    var box = $('d3fend'); box.innerHTML = '';
+    d3fendStatus(g, a, state.severed).forEach(function (c) {
+      var row = html('div', 'd3-row', null, box);
+      html('span', 'd3-id', c.id, row);
+      var body = html('div', 'd3-body', c.name, row);
+      html('small', '', c.desc + ' (' + c.severed + '/' + c.total + ' paths severed)', body);
+      html('span', 'd3-status ' + (c.status === 'ACTIVE' ? 'active' : 'pending'), c.status, row);
     });
   }
 
@@ -1508,6 +1923,8 @@
     renderChoke(a);
     renderPaths();
     renderCompliance(a);
+    renderChaos();
+    renderBlue();
     draw();
     showSelection();
   }
@@ -1563,8 +1980,9 @@
         el('animateMotion', { dur: '2.6s', repeatCount: 'indefinite', path: d }, amb);
       }
       var hit = el('path', { d: d, 'class': 'hit' }, vp);
-      hit.addEventListener('click', function () { select('edge', e.id); });
-      path.addEventListener('click', function () { select('edge', e.id); });
+      var onEdge = function () { if (sim && sim.mode === 'defend' && defendClick('edge', e.id)) return; select('edge', e.id); };
+      hit.addEventListener('click', onEdge);
+      path.addEventListener('click', onEdge);
       var showLbl = sev || hot || (state.sel && state.sel.type === 'edge' && state.sel.id === e.id);
       var t = el('text', { x: p1.x === p2.x ? mx - 14 : mx, y: (p1.y + p2.y) / 2 - 6, 'class': 'elabel' + (showLbl ? ' on' : '') + (sp && !spEdge[e.id] ? ' fade' : '') }, vp);
       t.textContent = e.label;
@@ -1590,7 +2008,7 @@
         el('rect', { x: -56, y: -7, width: 112, height: 13, rx: 3 }, bg);
         var bt = el('text', { y: 3 }, bg); bt.textContent = 'CRITICAL CHOKE POINT';
       }
-      grp.addEventListener('click', function () { select('node', n.id); });
+      grp.addEventListener('click', function () { if (sim && sim.mode === 'defend' && defendClick('node', n.id)) return; select('node', n.id); });
       grp.addEventListener('mouseenter', function (ev) { showTip(n.id, ev); });
       grp.addEventListener('mousemove', function (ev) { moveTip(ev); });
       grp.addEventListener('mouseleave', hideTip);
@@ -1645,7 +2063,7 @@
 
   function currentFit() {
     var a2 = arrange(state.graph, VW, VH);
-    return fitView(graphBounds(a2.pos, a2.lanes), VW, VH);
+    return fitView(graphBounds(a2.pos, a2.lanes), VW, VH, 24, 2.2);
   }
 
   function fitGraph() {
@@ -1673,7 +2091,12 @@
 
   function currentFix() {
     var s = state.sel, g = state.graph, a = state.analysis;
-    if (!s) return null;
+    if (!s) {
+      var pid = state.primary;
+      if (!pid) return null;
+      var pe = g.edges.filter(function (x) { return x.id === pid; })[0];
+      return pe ? remediation(pe, g, a) : remediation(g.byId[pid], g, a);
+    }
     if (s.type === 'edge') return remediation(g.edges.filter(function (x) { return x.id === s.id; })[0], g, a);
     if (s.type === 'node') {
       if (!selectedEdges().length) return null;
@@ -1684,11 +2107,12 @@
     return { json: JSON.stringify({ Description: 'Fixes for attack path', Fixes: parts.map(function (p) { return { Edge: p.e.from + ' -> ' + p.e.to, Fix: JSON.parse(p.r.json) }; }) }, null, 2), terraform: join('terraform'), cli: join('cli') };
   }
 
-  var TAB_LABEL = { json: 'Copy fix JSON', terraform: 'Copy Terraform', cli: 'Copy CLI commands' };
+  var TAB_LABEL = { json: 'Copy fix JSON', terraform: 'Copy Terraform HCL', cli: 'Copy CLI commands' };
 
   function renderFix() {
     var fix = currentFix();
-    $('fix').textContent = fix ? fix[state.tab] : (state.sel ? 'No exploitable edges touch this selection.' : 'Select a node, edge or attack path.');
+    var head = !state.sel && fix && state.primary && state.graph.byId[state.primary] ? '# Primary choke point remediation: ' + state.graph.byId[state.primary].label + '\n' : '';
+    $('fix').textContent = fix ? (state.tab === 'json' ? '' : head) + fix[state.tab] : (state.sel ? 'No exploitable edges touch this selection.' : 'No exploitable attack path. Nothing to remediate.');
     $('copy').textContent = TAB_LABEL[state.tab];
     $('copy').disabled = !fix;
   }
@@ -1750,6 +2174,7 @@
   function setAll(on) {
     state.severed = {};
     if (on) Object.keys(state.analysis.vuln).forEach(function (id) { state.severed[id] = true; });
+    if (on) playSfx('shield');
     refresh();
   }
 
@@ -1784,13 +2209,14 @@
     catch (err) { return false; }
   }
 
-  var audio = null;
+  var audio = null, audioMade = null;
   function audioCtor() {
     try { return typeof window !== 'undefined' ? (window.AudioContext || window.webkitAudioContext || null) : null; } catch (err) { return null; }
   }
   function ensureAudio() {
-    if (audio) return audio;
-    try { var C2 = audioCtor(); if (C2) audio = new C2(); } catch (err) { audio = null; }
+    var C2 = audioCtor();
+    if (audio && audioMade === C2) return audio;
+    try { audio = C2 ? new C2() : null; audioMade = C2; } catch (err) { audio = null; }
     return audio;
   }
   function playSfx(event) {
@@ -1810,13 +2236,17 @@
       });
     } catch (err) { /* audio is optional; fail silently */ }
   }
-  function toggleSfx() {
+  async function toggleSfx() {
     state.sfx = !state.sfx;
     var b = $('sfx');
     b.textContent = state.sfx ? '\uD83D\uDD0A SFX On' : '\uD83D\uDD07 SFX Off';
+    b.className = 'btn sfx' + (state.sfx ? ' active' : '');
     b.setAttribute('aria-pressed', state.sfx ? 'true' : 'false');
-    if (state.sfx) ensureAudio();
-    playSfx('shield');
+    if (!state.sfx) return;
+    /* The AudioContext must be created and resumed inside the user's click so Chrome autoplay policy allows it. */
+    var ctx = ensureAudio();
+    if (ctx && ctx.resume) { try { await ctx.resume(); } catch (err) { /* stay silent */ } }
+    playSfx('sonar');
   }
 
   var FX_DUR = { radar: 1800, shock: 1100, pill: 2200, shield: 900, lock: 1400 };
@@ -1847,7 +2277,7 @@
   function edgeMid(id) { var g = state.geom[id]; return g ? bez(g, 0.5) : { x: 0, y: 0 }; }
 
   function fmtInt(n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
-  function hudShow(on) { var h = $('hud'); if (h) h.style.display = on ? '' : 'none'; }
+  function hudShow(on) { var h = $('hud'); if (h) { h.style.display = on ? '' : 'none'; if (!on) h.className = 'hud'; } }
   function hudPhase(text) { $('hud-phase').textContent = text; }
   function hudDamage(d) {
     $('hud-records').textContent = 'Records Exposed: ' + fmtInt(d.records);
@@ -1873,7 +2303,7 @@
   }
 
   function setSimUi(on, mode) {
-    var b = $('simulate'), d = $('defend');
+    var b = $('simulate'), d = $('defend-live-btn');
     b.textContent = on && mode === 'breach' ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
     b.className = 'btn attack' + (on && mode === 'breach' ? ' running' : '');
     if (d) {
@@ -1894,13 +2324,18 @@
 
   function startLoop() {
     hudShow(true); hudReset();
+    $('hud').className = 'hud' + (sim.mode === 'defend' ? ' defend' : '');
     setSimUi(true, sim.mode);
     draw();
     sim.raf = requestAnimationFrame(simStep);
   }
 
   function simulate() {
-    if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    if (sim) {
+      var wasDefend = sim.mode === 'defend';
+      logLine('info', '[sim] stopped by operator'); stopSim(false);
+      if (!wasDefend) return;
+    }
     var paths = simPaths();
     state.compromised = {};
     if (!paths.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
@@ -1917,8 +2352,30 @@
     startLoop();
   }
 
+  function sevEdgeLive(edge) {
+    if (state.severed[edge.id]) return false;
+    state.severed[edge.id] = true;
+    var m = edgeMid(edge.id);
+    addFx('shock', m.x, m.y, '', 'blue'); addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14);
+    return true;
+  }
+
+  /* In Defend Live a single click on a red edge or node severs it immediately. */
+  function defendClick(type, id) {
+    var g = state.graph, a = state.analysis, any = false;
+    var edges = g.edges.filter(function (e) { return type === 'edge' ? e.id === id : (e.from === id || e.to === id); })
+      .filter(function (e) { return a.hot[e.id] && !state.severed[e.id]; });
+    edges.forEach(function (e) { if (sevEdgeLive(e)) any = true; });
+    if (any) { playSfx('shield'); logLine('info', '[defend] operator severed ' + (type === 'edge' ? 'edge ' + id : 'node ' + id + ' (' + edges.length + ' edge(s))'));
+      state.sel = null; refresh(); }
+    return any;
+  }
+
   function defend() {
-    if (sim) { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    if (sim && sim.mode === 'defend') { logLine('info', '[sim] stopped by operator'); stopSim(false); return; }
+    if (sim) stopSim(false); /* never run alongside Simulate Breach */
+    state.severed = {}; state.sel = null;
+    refresh(); fitGraph();
     var open = state.analysis.paths.slice();
     state.compromised = {};
     if (!open.length) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
@@ -1929,7 +2386,8 @@
     logLine('info', '[defend] attacker advancing hop by hop, ' + attackers.length + ' open path(s). Sever the choke point before a crown jewel falls.');
     sim = { mode: 'defend', attackers: attackers, t: 0, real: 0, last: null, raf: null };
     startLoop();
-    hudPhase('\uD83D\uDEE1\uFE0F Defend Live: sever the choke point before the attacker reaches a crown jewel');
+    $('hud').className = 'hud defend';
+    hudPhase(BANNER_DEFEND);
   }
 
   function drawPacket(live, geo, f, cls) {
@@ -2045,8 +2503,11 @@
     var out = defendOutcome({ paths: sim.attackers, elapsedMs: sim.real });
     if (lead && out.status === 'running') {
       leadHop = lead.tl.filter(function (h) { return h.endMs > sim.t; })[0];
-      hudBar(1 - (sim.t - leadHop.startMs) / (leadHop.endMs - leadHop.startMs));
-      hudPhase('\uD83D\uDEE1\uFE0F Defend Live: hop ' + (leadHop.hop + 1) + '/' + lead.tl.length + ' toward ' + (state.graph.byId[leadHop.to] || { label: leadHop.to }).label + '. Sever the choke point now!');
+      var frac = 1 - (sim.t - leadHop.startMs) / (leadHop.endMs - leadHop.startMs);
+      hudBar(frac);
+      hudPhase(BANNER_DEFEND);
+      $('hud-records').textContent = 'Hop ' + (leadHop.hop + 1) + '/' + lead.tl.length + ' toward ' + (state.graph.byId[leadHop.to] || { label: leadHop.to }).label;
+      $('hud-cost').textContent = 'Next hop in ' + (Math.max(0, frac) * DEFEND_HOP_MS / state.speed / 1000).toFixed(1) + 's';
     }
     if (dirty) draw();
     var live = $('fxlive');
@@ -2061,18 +2522,19 @@
     if (out.status !== 'running') {
       var breached = out.status === 'breached', secs = (breached ? sim.real : out.responseMs) / 1000;
       hudBar(0);
-      hudBanner(out.banner, breached ? 'bad' : 'good');
+      hudBanner(breached ? out.banner : out.banner + ' in ' + secs.toFixed(1) + 's', breached ? 'bad' : 'good');
       if (breached) {
         hudDamage(damageAt(currentBreach(), 1));
         var cj = sim.attackers.filter(function (a) { return a.reached; })[0], cp = nodePos(cj.path[cj.path.length - 1].to);
         hudPhase('Crown jewel reached after ' + secs.toFixed(1) + 's');
         logLine('bad', '[defend] ' + out.banner);
         addFx('shock', cp.x, cp.y, '', 'red');
-        playSfx('chime');
+        playSfx('lose');
       } else {
         hudPhase('Response time: ' + secs.toFixed(1) + 's');
+        $('hud-records').textContent = ''; $('hud-cost').textContent = '';
         logLine('info', '[defend] ' + out.banner + ' Response time ' + secs.toFixed(1) + 's');
-        playSfx('shield');
+        playSfx('win');
       }
       sim = null; setSimUi(false); draw();
       return;
@@ -2185,12 +2647,20 @@
     Object.keys(PRESETS).forEach(function (k) {
       var o = document.createElement('option'); o.value = k; o.textContent = PRESETS[k].title; sel.appendChild(o);
     });
-    sel.addEventListener('change', function () { loadPreset(sel.value); });
+    sel.addEventListener('change', function () { loadPreset(sel.value); fitGraph(); });
     $('analyze').addEventListener('click', loadText);
     $('reset').addEventListener('click', function () { loadPreset(sel.value); });
-    $('format').addEventListener('click', function () {
-      try { $('json').value = JSON.stringify(JSON.parse($('json').value), null, 2); $('error').textContent = ''; }
-      catch (err) { $('error').textContent = 'Invalid JSON: ' + err.message; }
+    $('format-btn').addEventListener('click', function () {
+      var badge = $('format-badge');
+      try {
+        $('json').value = JSON.stringify(JSON.parse($('json').value), null, 2);
+        $('error').textContent = '';
+        badge.textContent = '\u2713 JSON formatted'; badge.className = 'format-badge show';
+        setTimeout(function () { badge.textContent = ''; badge.className = 'format-badge'; }, 2000);
+      } catch (err) {
+        badge.textContent = ''; badge.className = 'format-badge';
+        $('error').textContent = 'Invalid JSON: ' + err.message;
+      }
     });
     $('sever').addEventListener('click', toggleSever);
     $('severall').addEventListener('click', function () { setAll(true); });
@@ -2198,12 +2668,13 @@
     $('copy').addEventListener('click', function () {
       if (!currentFix()) return;
       copyText($('fix').textContent);
-      $('copy').textContent = 'Copied';
-      setTimeout(function () { $('copy').textContent = TAB_LABEL[state.tab]; }, 1200);
+      $('copy').textContent = '\u2713 Copied!';
+      $('copy').className = 'btn copied';
+      setTimeout(function () { $('copy').textContent = TAB_LABEL[state.tab]; $('copy').className = 'btn'; }, 1400);
     });
     ['json', 'terraform', 'cli'].forEach(function (t) { $('tab-' + t).addEventListener('click', function () { setTab(t); }); });
     $('simulate').addEventListener('click', simulate);
-    $('defend').addEventListener('click', defend);
+    $('defend-live-btn').addEventListener('click', defend);
     $('sfx').addEventListener('click', toggleSfx);
     $('sfx').textContent = '\uD83D\uDD07 SFX Off';
     $('speed').addEventListener('click', function () { state.speed = state.speed === 1 ? 2 : 1; $('speed').textContent = state.speed + 'x'; });
@@ -2224,10 +2695,17 @@
       $('console-toggle').textContent = collapsed ? 'Collapse' : 'Expand';
       $('console-toggle').setAttribute('aria-expanded', collapsed ? 'true' : 'false');
     });
+    CHAOS_KEYS.forEach(function (k) { $('chaos-' + k).addEventListener('click', function () { toggleChaos(k); }); });
+    $('detect-copy').addEventListener('click', function () {
+      copyText($('detect-rule').textContent);
+      $('detect-copy').textContent = '\u2713 Copied!';
+      setTimeout(function () { $('detect-copy').textContent = 'Copy detection rule'; }, 1400);
+    });
     $('console-clear').addEventListener('click', function () { $('console-body').innerHTML = ''; });
     setupPan($('graph'));
     document.addEventListener('keydown', onKey);
     loadPreset('s3rds');
+    fitGraph();
     logLine('info', '[sim] telemetry console ready. Press Space or Simulate Breach to replay the attack.');
   }
   init();

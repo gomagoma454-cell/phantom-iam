@@ -15,9 +15,9 @@
       <select id="preset"></select>
     </div>
     <button id="simulate" class="btn attack" title="Space">&#9654; Simulate Breach</button>
-    <button id="defend" class="btn defend" title="D">&#128737;&#65039; Defend Live</button>
+    <button id="defend-live-btn" class="btn defend" title="D">&#128737;&#65039; Defend Live</button>
     <button id="speed" class="btn" aria-label="Simulation speed" title="Toggle simulation speed">1x</button>
-    <button id="sfx" class="btn" aria-pressed="false" title="Toggle cyber sound effects">&#128263; SFX Off</button>
+    <button id="sfx" class="btn sfx" aria-pressed="false" title="Toggle cyber sound effects">&#128263; SFX Off</button>
     <span class="btngroup" role="group" aria-label="Zoom">
       <button id="zin" class="btn" aria-label="Zoom in">+</button>
       <button id="zout" class="btn" aria-label="Zoom out">-</button>
@@ -36,10 +36,28 @@
     <div id="error" class="error" role="alert"></div>
     <div class="row">
       <button id="analyze" class="btn primary">Analyze</button>
-      <button id="format" class="btn">Format</button>
+      <button id="format-btn" class="btn">Format</button>
+      <span id="format-badge" class="format-badge" role="status" aria-live="polite"></span>
       <button id="reset" class="btn">Reset preset</button>
     </div>
     <p class="hint">Edit IAM statements, security group ingress, or links, then Analyze. The graph is derived from this JSON.</p>
+    <div id="chaos-card" class="card chaos">
+      <h2>&#9889; Chaos &amp; Attack Vector Injector</h2>
+      <div class="chaos-grid">
+        <button id="chaos-storage" class="chaos-btn" aria-pressed="false">&#128275; Expose Storage Publicly</button>
+        <button id="chaos-perimeter" class="chaos-btn" aria-pressed="false">&#127760; Open Perimeter 0.0.0.0/0</button>
+        <button id="chaos-admin" class="chaos-btn" aria-pressed="false">&#128081; Grant Wildcard Admin (*:*)</button>
+        <button id="chaos-leak" class="chaos-btn" aria-pressed="false">&#128273; Leak Creds in Bucket/Repo</button>
+      </div>
+      <div id="chaos-status" class="hint" role="status" aria-live="polite">Toggle an attack vector to inject it into the JSON above and re-analyze.</div>
+      <h3>Attack Surface Metrics</h3>
+      <div class="metrics" id="metrics">
+        <div class="metric"><span id="m-ports" class="mval">0</span><small>Exposed Ports</small></div>
+        <div class="metric"><span id="m-roles" class="mval">0</span><small>Over-Privileged Roles</small></div>
+        <div class="metric"><span id="m-unenc" class="mval">0</span><small>Unencrypted Crown Jewels</small></div>
+        <div class="metric"><span id="m-blast" class="mval">0%</span><small>Blast Radius %</small></div>
+      </div>
+    </div>
   </section>
   <section class="panel graphwrap">
     <div class="legend">
@@ -111,6 +129,14 @@
     <button id="copy" class="btn">Copy fix JSON</button>
     <h3>Compliance mapping</h3>
     <div id="compliance" class="compliance muted">No mapped controls.</div>
+    <div id="blue-team" class="card blue">
+      <h2>&#128737;&#65039; Blue Team Detection &amp; D3FEND Countermeasures</h2>
+      <div id="detect-tech" class="detect-tech"></div>
+      <pre id="detect-rule" class="fix detect-rule"></pre>
+      <button id="detect-copy" class="btn">Copy detection rule</button>
+      <h3>MITRE D3FEND&trade; hardening controls</h3>
+      <div id="d3fend" class="d3fend"></div>
+    </div>
   </section>
 </main>
 <section id="console" class="console" aria-label="Live CloudTrail / Defender Telemetry Log">
