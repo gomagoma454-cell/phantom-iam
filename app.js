@@ -147,9 +147,9 @@
       }
     },
     confused: {
-      title: 'Over-Privileged Cross-Account IAM Trust',
+      title: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
       data: {
-        name: 'Over-Privileged Cross-Account IAM Trust',
+        name: 'Over-Privileged Cross-Account IAM Trust (Confused Deputy)',
         nodes: [
           { id: 'vendor-app', type: 'ec2', label: 'vendor-integration-host', sg: 'sg-vendor', role: 'vendor-role' },
           { id: 'vendor-role', type: 'role', label: 'vendor-access-role', arn: 'arn:aws:iam::444455556666:role/vendor-access-role' },
