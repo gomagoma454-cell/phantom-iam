@@ -225,12 +225,12 @@ test('port all produces protocol -1 fixes, never port 0', function () {
   assert.ok(/--protocol tcp --port 22/.test(p22.cli));
 });
 
-test('8 presets, dense scores, new presets have paths and sever to 0', function () {
-  assert.deepStrictEqual(Object.keys(E.PRESETS), ['s3rds', 'passrole', 'hardened', 'azure', 'eks', 'cicd', 'confused', 'ransom']);
+test('12 presets, dense scores, new presets have paths and sever to 0', function () {
+  assert.deepStrictEqual(Object.keys(E.PRESETS), ['s3rds', 'passrole', 'hardened', 'azure', 'eks', 'cicd', 'confused', 'ransom', 'ssrf', 'rollback', 'layer', 'snapshot']);
   assert.strictEqual(load('azure').a.score, 86);
   assert.strictEqual(load('eks').a.score, 82);
-  var exp = { cicd: 85, confused: 84, ransom: 88 };
-  ['cicd', 'confused', 'ransom'].forEach(function (k) {
+  var exp = { cicd: 85, confused: 84, ransom: 88, ssrf: 79, rollback: 87, layer: 86, snapshot: 83 };
+  ['cicd', 'confused', 'ransom', 'ssrf', 'rollback', 'layer', 'snapshot'].forEach(function (k) {
     var r = load(k);
     assert.strictEqual(r.a.score, exp[k], k + ' score');
     assert.ok(r.a.paths.length >= 1, k + ' has a path');
@@ -270,6 +270,7 @@ test('STORIES and CASE_STUDIES cover all presets with required fields and no em 
   });
   assert.ok(/Capital One/.test(E.CASE_STUDIES.passrole.name) && /\$270M/.test(E.CASE_STUDIES.passrole.impact));
   assert.ok(/potentially affected/.test(E.CASE_STUDIES.cicd.impact));
+  assert.ok(/Capital One/.test(E.CASE_STUDIES.ssrf.name) && /2019/.test(E.CASE_STUDIES.ssrf.year) && /IMDS/.test(E.STORIES.ssrf.oneClick));
   var kinds = {};
   Object.keys(E.PRESETS).forEach(function (k) { load(k).g.edges.forEach(function (e) { kinds[e.kind] = 1; }); });
   Object.keys(kinds).forEach(function (kd) { assert.ok(E.EDGE_STORY[kd], 'edge story ' + kd); });
@@ -444,4 +445,75 @@ tests.forEach(function (t) {
   catch (err) { failed++; console.log('FAIL ' + t[0] + '\n  ' + (err && err.stack || err)); }
 });
 if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
+test('12 scenarios: Zero-Trust keeps 0 open paths and the 4 new scenarios cover SSRF, policy rollback, layer poisoning and RDS snapshots', function () {
+  assert.strictEqual(Object.keys(E.PRESETS).length, 12);
+  assert.strictEqual(load('hardened').a.paths.length, 0);
+  assert.strictEqual(load('hardened').a.score, 0);
+  var rb = load('rollback');
+  assert.ok(rb.g.edges.some(function (e) { return e.kind === 'attach-policy' && e.label === 'iam:SetDefaultPolicyVersion'; }));
+  assert.ok(load('ssrf').g.edges.some(function (e) { return e.kind === 'assume' && e.from === 'web'; }));
+  assert.ok(load('layer').a.paths.length >= 6);
+  assert.ok(load('snapshot').g.byId['snap-prod'].encrypted === false);
+});
+
+test('chaos injector adds and removes exactly what it injected, and never touches decoys', function () {
+  Object.keys(E.PRESETS).forEach(function (k) {
+    E.CHAOS_KEYS.forEach(function (key) {
+      var d0 = JSON.parse(JSON.stringify(E.PRESETS[k].data));
+      var on = E.applyChaos(d0, key, true);
+      if (on.changed) {
+        assert.strictEqual(E.chaosActive(on.data)[key], true, k + ' ' + key + ' active');
+        assert.strictEqual(E.validate(on.data), null, k + ' ' + key + ' still valid');
+        var g = E.buildGraph(on.data);
+        g.edges.forEach(function (e) { assert.ok(E.decoyNodes(g).indexOf(e.to) < 0 || e.from !== 'internet', k + ' ' + key + ' decoy exposed'); });
+        var off = E.applyChaos(on.data, key, false);
+        assert.deepStrictEqual(off.data, d0, k + ' ' + key + ' round trip');
+      }
+    });
+  });
+  var h = JSON.parse(JSON.stringify(E.PRESETS.hardened.data));
+  var base = load('hardened').a.score;
+  ['storage', 'perimeter', 'admin', 'leak'].forEach(function (k) {
+    var r = E.applyChaos(h, k, true);
+    assert.ok(r.changed, 'hardened ' + k);
+  });
+  var all = h;
+  ['storage', 'perimeter', 'admin', 'leak'].forEach(function (k) { all = E.applyChaos(all, k, true).data; });
+  var ga = E.buildGraph(all), aa = E.analyze(ga);
+  assert.ok(aa.score > base && aa.paths.length > 0, 'chaos opens paths in the hardened design');
+  assert.strictEqual(E.validate(all), null);
+});
+
+test('attack surface metrics, D3FEND statuses and detection rules react to the topology', function () {
+  var r = load('snapshot'), m = E.attackSurface(E.PRESETS.snapshot.data, r.g, r.a, {});
+  assert.strictEqual(m.ports, 2);
+  assert.strictEqual(m.unencrypted, 2);
+  assert.ok(m.blastPct > 0 && m.blastPct <= 100);
+  var sev = sevAll(r.a);
+  var m2 = E.attackSurface(E.PRESETS.snapshot.data, r.g, E.analyze(r.g, sev), sev);
+  assert.strictEqual(m2.ports, 0);
+  assert.strictEqual(m2.blastPct, 0);
+  var rb = load('rollback');
+  assert.ok(E.attackSurface(E.PRESETS.rollback.data, rb.g, rb.a, {}).overPrivileged >= 1);
+  var before = E.d3fendStatus(r.g, r.a, {});
+  assert.deepStrictEqual(before.map(function (c) { return c.id; }), ['D3-IAMH', 'D3-NSEG', 'D3-SENC']);
+  assert.ok(before.every(function (c) { return c.status === 'PENDING'; }));
+  var after = E.d3fendStatus(r.g, r.a, sev);
+  assert.ok(after.every(function (c) { return c.status === 'ACTIVE'; }));
+  var partial = {}; partial['internet>snap-prod:open-sg'] = true; partial['internet>snap-analytics:open-sg'] = true;
+  var mid = E.d3fendStatus(r.g, r.a, partial);
+  assert.strictEqual(mid[1].status, 'ACTIVE');
+  assert.strictEqual(mid[0].status, 'PENDING');
+  var want = { s3rds: 'T1530', ssrf: 'T1552.005', rollback: 'T1098.003', layer: 'T1195.002', snapshot: 'T1537' };
+  Object.keys(want).forEach(function (k) {
+    var q = load(k), d = E.detectionFor(k, q.g, q.a);
+    assert.strictEqual(d.technique.id, want[k], k);
+    assert.ok(/MITRE ATT&CK/.test(d.query) && /filter/.test(d.query) && !/\u2014/.test(d.query), k + ' query');
+  });
+  Object.keys(E.PRESETS).forEach(function (k) {
+    var q = load(k), d = E.detectionFor(k, q.g, q.a);
+    if (k === 'hardened') assert.strictEqual(d.technique, null); else assert.ok(d.technique && d.query.length > 40, k);
+  });
+});
+
 console.log('all ' + tests.length + ' tests passed');

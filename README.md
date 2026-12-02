@@ -24,7 +24,7 @@ Everything runs in the browser from static files (HTML5, CSS3, ES5-style vanilla
 - **Dense enterprise topologies.** Every scenario has 12 or 13 nodes (counting Internet Entry) grouped into five zone swimlanes: Public Edge / DMZ (DMZ / Public Subnet), Compute & Containers (Private App Subnet), Identity & Secrets (IAM & Secrets Control Plane), Internal Data Plane (Internal Data Subnet) and Crown Jewels (Restricted Data Vault). Each has parallel attack branches, multiple crown jewels (for example `prod-customers-db`, `kms-master-keys`, `stripe-billing-vault`) and hardened decoys such as `waf-protected-api` and `isolated-audit-logs` that no attack path can touch.
 - **Node inspector.** Hover a node to see its service type, zone and subnet, blast radius (number of downstream nodes still reachable) and exploit difficulty.
 - **Plain-English story panel** under the graph: an everyday analogy, step-by-step story, impact callout and a one-click fix hint on the left, and a matching real-world breach case study on the right. It updates when you click a node, edge or attack path or sever paths.
-- **8 attack scenarios**, each with analogies, MITRE ATT&CK logs and Terraform/CLI fixes.
+- **12 attack scenarios**, each with analogies, MITRE ATT&CK logs and Terraform/CLI fixes.
 - **Test suite** using only `node:assert` (no npm).
 
 ## Architecture
@@ -192,6 +192,10 @@ Workflow: pick a preset or paste your JSON, read the ranked choke points, apply 
 | `cicd` | CI/CD Supply Chain Secret Leak to Production Deploy (AWS) | 12 | 4 | 85 |
 | `confused` | Over-Privileged Cross-Account IAM Trust (Confused Deputy) (AWS) | 13 | 3 | 84 |
 | `ransom` | Public Cloud Snapshot & Backup Ransomware Extortion (AWS) | 12 | 5 | 88 |
+| `ssrf` | EC2 SSRF to IMDSv1 Credential Theft (AWS) | 11 | 6 | 79 |
+| `rollback` | IAM Policy Version Rollback Privilege Escalation (AWS) | 11 | 6 | 87 |
+| `layer` | Lambda Layer Supply-Chain Poisoning (AWS) | 11 | 9 | 86 |
+| `snapshot` | Public RDS Snapshot Exfiltration (AWS) | 11 | 4 | 83 |
 
 Node counts include the implicit `internet` node. Each preset also carries `breach.records` and `breach.costM`, taken from its case study where a figure was published and otherwise marked as an illustrative estimate in `breach.recordsBasis` and `breach.costBasis`.
 
@@ -209,6 +213,10 @@ The story panel shows the case study for the loaded preset. Only publicly report
 | 6 | CI/CD Supply Chain Secret Leak to Production Deploy | Codecov Bash Uploader supply chain breach | 2021 | About 29,000 customers potentially affected; HashiCorp, Twilio and Rapid7 disclosed impact |
 | 7 | Over-Privileged Cross-Account IAM Trust (Confused Deputy) | Uber internal systems breach (analogy: the real entry was contractor credentials and MFA fatigue, then hardcoded admin credentials) | 2022 | Access to AWS and GCP consoles and other internal systems; no fine publicly tied to this incident |
 | 8 | Public Cloud Snapshot & Backup Ransomware Extortion | Code Spaces cloud account takeover | 2014 | Data, backups and configurations deleted after a ransom demand; the company shut down |
+| 9 | EC2 SSRF to IMDSv1 Credential Theft | Capital One AWS breach (SSRF to instance metadata credentials) | 2019 | About 106 million people; $80M OCC fine plus $190M settlement, about $270M |
+| 10 | IAM Policy Version Rollback Privilege Escalation | Rhino Security Labs shadow admin research (no single named breach) | 2018 | No figure claimed; the analogy is marked as research based |
+| 11 | Lambda Layer Supply-Chain Poisoning | Codecov Bash Uploader supply chain breach (analogy: a CI script, not a Lambda layer) | 2021 | About 29,000 customers potentially affected |
+| 12 | Public RDS Snapshot Exfiltration | Imperva Cloud WAF database snapshot exposure (analogy: exposed through a stolen key, not a public share) | 2019 | Subset of Cloud WAF customers; keys and certificates rotated; no figure claimed |
 
 These values are asserted by `tests/engine.test.js`.
 
@@ -271,7 +279,7 @@ node tests/engine.test.js
 node tests/ui.smoke.test.js
 ```
 
-The engine tests cover preset scores and the soft-knee curve, 10 to 13 node dense topologies, zone lanes, decoys, `downstreamCount`, `exploitDifficulty`, `fitView`, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events, plus the phase plan, damage ticker, Defend Live outcome and SFX plan. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 8 presets.
+The engine tests cover preset scores and the soft-knee curve, 10 to 13 node dense topologies, zone lanes, decoys, `downstreamCount`, `exploitDifficulty`, `fitView`, Deny override, `iam:*` grants, Azure RBAC validation, choke points, path metadata, MITRE mapping, compliance status flips, remediation output for every edge kind, reports and simulation events, plus the phase plan, damage ticker, Defend Live outcome and SFX plan. The smoke test runs the UI against a minimal fake DOM, including the story panel for all 12 presets, real event dispatch on every control, the chaos toggles, the metrics grid and the D3FEND card.
 
 ## Deployment (GitHub Pages)
 
@@ -301,3 +309,10 @@ No build is needed. For local use, open `index.html` directly or run `python3 -m
 - **Fit Graph** (`#fit`) also runs on load and on every scenario change.
 - **Hardened fix tabs** default to the primary choke point remediation; the copy button label follows the tab and falls back to `execCommand` where `navigator.clipboard` is unavailable.
 - **Format** (`#format-btn`) pretty-prints the topology JSON and shows a green badge, or an inline error for invalid JSON.
+
+## Chaos injector, attack surface metrics and Blue Team card
+
+- **Chaos & Attack Vector Injector** (under the JSON editor): four toggles that edit the live topology JSON and re-analyze. They mark what they inject (`chaosExposed`, `chaos`, `Sid: ChaosWildcardAdmin`, `chaosLeak`), so turning a toggle off removes exactly that change. Decoy nodes are never touched.
+- **Attack Surface Metrics**: Exposed Ports (open `0.0.0.0/0` edges not yet severed), Over-Privileged Roles (wildcard or escalation grants), Unencrypted Crown Jewels (nodes with `"encrypted": false`), and Blast Radius % (share of nodes on an open path).
+- **Blue Team Detection & D3FEND** (under Compliance mapping): a copyable CloudWatch Logs Insights rule tailored to the active scenario's MITRE technique, plus D3-IAMH, D3-NSEG and D3-SENC controls that turn from PENDING to ACTIVE once every exploitable edge in their class is severed.
+- `iam:SetDefaultPolicyVersion` on a privileged role is modeled as an escalation (`attach-policy`) edge.

@@ -211,3 +211,27 @@ kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 
 .format-badge{align-self:center;font-size:12px;color:var(--emerald);opacity:0;transition:opacity .25s}
 .format-badge.show{opacity:1}
 .btn.copied{border-color:var(--emerald);color:var(--emerald)}
+
+/* phase 2 cards */
+.card{margin-top:14px;padding:10px;border:1px solid var(--line);border-radius:8px;background:#0a0814}
+.card h2{font-size:12px}
+.chaos-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.chaos-btn{background:#150f2a;color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px 6px;font:inherit;font-size:11px;cursor:pointer;text-align:left}
+.chaos-btn:hover{border-color:var(--crimson)}
+.chaos-btn.on{border-color:var(--crimson);color:#ffd6de;background:#2a0f1e;box-shadow:0 0 10px rgba(255,45,85,.45)}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.metric{background:#06050c;border:1px solid var(--line);border-radius:6px;padding:6px 8px;display:flex;flex-direction:column}
+.metric .mval{font-size:22px;font-weight:700;color:var(--emerald);font-variant-numeric:tabular-nums}
+.metric .mval.hot{color:var(--crimson);text-shadow:0 0 8px var(--crimson)}
+.metric small{color:var(--muted);font-size:10px;text-transform:uppercase;letter-spacing:.05em}
+.card.blue{border-color:rgba(56,189,248,.45)}
+.card.blue h2{color:#7dd3fc}
+.detect-tech{font-size:12px;color:#bfe9ff;margin-bottom:6px}
+.detect-rule{white-space:pre-wrap;word-break:break-word;color:#bfe9ff;max-height:220px}
+.d3-row{display:flex;gap:8px;align-items:flex-start;padding:6px 0;border-top:1px solid var(--line);font-size:12px}
+.d3-id{font-weight:700;color:#7dd3fc;min-width:70px}
+.d3-body{flex:1}
+.d3-body small{display:block;color:var(--muted)}
+.d3-status{font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px;border:1px solid var(--line);color:var(--muted);align-self:center}
+.d3-status.active{color:#04140c;background:var(--emerald);border-color:var(--emerald);box-shadow:0 0 8px var(--emerald)}
+.d3-status.pending{color:#ffb020;border-color:#ffb020}
