@@ -228,8 +228,10 @@ test('8 presets, scores unchanged, new presets have paths and sever to 0', funct
   assert.deepStrictEqual(Object.keys(E.PRESETS), ['s3rds', 'passrole', 'hardened', 'azure', 'eks', 'cicd', 'confused', 'ransom']);
   assert.strictEqual(load('azure').a.score, 79);
   assert.strictEqual(load('eks').a.score, 73);
+  var exp = { cicd: 83, confused: 73, ransom: 92 };
   ['cicd', 'confused', 'ransom'].forEach(function (k) {
     var r = load(k);
+    assert.strictEqual(r.a.score, exp[k], k + ' score');
     assert.ok(r.a.paths.length >= 1, k + ' has a path');
     assert.ok(r.a.score > 0, k + ' score');
     assert.strictEqual(E.analyze(r.g, sevAll(r.a)).score, 0, k + ' severs to 0');

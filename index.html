@@ -48,6 +48,28 @@
     </div>
     <svg id="graph" role="img" aria-label="Attack path graph"></svg>
     <div class="kbd-hint"><kbd>Space</kbd> simulate breach <kbd>S</kbd> sever selected path <kbd>R</kbd> reset <kbd>Esc</kbd> clear search <kbd>Wheel</kbd> zoom <kbd>Drag</kbd> pan</div>
+    <div id="story-panel" class="story-panel">
+      <article id="story-left" class="story-card" aria-live="polite">
+        <h2>What Is Actually Happening? (Plain-English Analogy)</h2>
+        <div id="story-status" class="story-status"></div>
+        <p id="story-analogy" class="story-analogy"></p>
+        <ol id="story-steps" class="story-steps"></ol>
+        <div id="story-consequence" class="story-callout bad"></div>
+        <div id="story-oneclick" class="story-callout good"></div>
+      </article>
+      <article id="story-right" class="story-card">
+        <h2>Real-World Breach Precedent</h2>
+        <div id="case-title" class="case-title"></div>
+        <div id="case-badges" class="case-badges"></div>
+        <h3>What Happened &amp; How They Got In</h3>
+        <p id="case-happened" class="case-text"></p>
+        <h3>Financial &amp; Business Impact</h3>
+        <p id="case-impact" class="case-text"></p>
+        <h3>Lesson Learned</h3>
+        <p id="case-lesson" class="case-text case-lesson"></p>
+        <p id="case-fidelity" class="muted case-fidelity"></p>
+      </article>
+    </div>
   </section>
   <section class="panel side">
     <div class="score">

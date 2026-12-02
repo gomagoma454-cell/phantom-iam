@@ -186,7 +186,7 @@
         ],
         iamPolicies: [
           { role: 'ops-admin', statements: [
-            { Effect: 'Allow', Action: 's3:GetObject', Resource: 'arn:aws:s3:::backup-vault/*' },
+            { Effect: 'Allow', Action: 's3:GetObject', Resource: ['arn:aws:s3:::backup-vault', 'arn:aws:s3:::backup-vault/*'] },
             { Effect: 'Allow', Action: 'rds-db:connect', Resource: 'arn:aws:rds-db:us-east-1:111122223333:dbuser:db-PROD/*' }
           ] }
         ],
@@ -991,8 +991,8 @@
   /* ---------- UI ---------- */
   var $ = function (id) { return document.getElementById(id); };
   var NS = 'http://www.w3.org/2000/svg';
-  var VW = 900, VH = 560;
-  var state = { graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
+  var VW = 900, VH = 440;
+  var state = { storyKey: null, initialPaths: 0, graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
     speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {} };
   var sim = null;
 
@@ -1019,7 +1019,9 @@
     $('error').textContent = '';
     stopSim(true);
     state.graph = buildGraph(d); state.severed = {}; state.sel = null;
-    state.initialScore = analyze(state.graph, {}).score;
+    var first = analyze(state.graph, {});
+    state.initialScore = first.score; state.initialPaths = first.paths.length;
+    state.storyKey = PRESETS[state.presetKey] && JSON.stringify(d) === JSON.stringify(PRESETS[state.presetKey].data) ? state.presetKey : null;
     refresh();
     return true;
   }
@@ -1077,6 +1079,110 @@
         ['Internet'].concat(p.map(function (e) { return g.byId[e.to].label; })).join(' > '), ol);
       li.addEventListener('click', function () { selectPath(ids); });
     });
+  }
+
+  /* ---------- plain-English story panel ---------- */
+  function lbl(id) { return state.graph.byId[id] ? state.graph.byId[id].label : id; }
+
+  function fillList(box, items) {
+    box.textContent = '';
+    items.forEach(function (t) { html('li', '', t, box); });
+  }
+
+  function fillCallout(box, cls, heading, text) {
+    box.textContent = '';
+    box.className = 'story-callout ' + cls;
+    html('strong', '', heading, box);
+    html('span', '', text, box);
+  }
+
+  function genericStory(g, a) {
+    var p = a.paths[0] || findPaths(g, {})[0];
+    if (!p) return { analogy: 'This architecture has no route from the Internet to a crown jewel, like a building where every inner door is locked.', steps: [], consequence: 'No exploitable route was found. Keep re-running the analysis after changes.', oneClick: 'Nothing to sever.' };
+    var last = g.byId[p[p.length - 1].to];
+    var takeover = last.type === 'role' || last.type === 'keyvault';
+    return {
+      analogy: 'A stranger on the Internet can follow a chain of weak doors, one after another, until they reach ' + last.label + '. Each step below is one door.',
+      steps: p.map(function (e) { return lbl(e.from) + ' to ' + lbl(e.to) + ': ' + (EDGE_STORY[e.kind] || 'A weak link between two resources.'); }),
+      consequence: takeover ? 'Account takeover: whoever reaches ' + last.label + ' gains control that can be used to read, change or delete other resources.' : 'Data theft: whoever reaches ' + last.label + ' can copy ' + (DATA_CLASS[last.type] || 'sensitive data').toLowerCase() + ' and use it for extortion or sale.',
+      oneClick: ''
+    };
+  }
+
+  function renderCase(key) {
+    var c = key && CASE_STUDIES[key];
+    var badges = $('case-badges');
+    badges.textContent = '';
+    if (!c) {
+      $('case-title').textContent = 'No case study for a custom architecture';
+      $('case-happened').textContent = 'Load one of the preset scenarios to see the real-world breach it is based on.';
+      $('case-impact').textContent = '';
+      $('case-lesson').textContent = '';
+      $('case-fidelity').textContent = '';
+      return;
+    }
+    $('case-title').textContent = c.name + ' (' + c.year + ')';
+    html('span', 'badge year' + (key === 'hardened' ? ' ref' : ''), c.year, badges);
+    c.badges.forEach(function (b) { html('span', 'badge' + (key === 'hardened' && /^Reference/.test(b) ? ' ref' : ''), b, badges); });
+    $('case-happened').textContent = c.whatHappened;
+    $('case-impact').textContent = c.impact;
+    $('case-lesson').textContent = c.lesson;
+    $('case-fidelity').textContent = c.fidelity || '';
+  }
+
+  function renderStory() {
+    if (!$('story-panel') || !state.graph || !state.analysis) return;
+    var g = state.graph, a = state.analysis, key = state.storyKey, s = state.sel;
+    var open = a.paths.length, anyVuln = Object.keys(a.vuln).length > 0;
+    var sevCount = Object.keys(state.severed).length;
+    var base = (key && STORIES[key]) || genericStory(g, a);
+    var blocked = anyVuln && open === 0;
+    var status = $('story-status');
+    if (!anyVuln) { status.className = 'story-status blocked'; status.textContent = 'No attack path in this design'; }
+    else if (blocked) { status.className = 'story-status blocked'; status.textContent = 'Breach path blocked'; }
+    else if (sevCount) { status.className = 'story-status open'; status.textContent = 'Progress: ' + (state.initialPaths - open) + ' of ' + state.initialPaths + ' attack paths blocked, ' + open + ' still open'; }
+    else { status.className = 'story-status open'; status.textContent = 'Breach path open: ' + open + ' attack path' + (open === 1 ? '' : 's'); }
+
+    var analogy = base.analogy, steps = base.steps || [];
+    if (s && s.type === 'node' && g.byId[s.id]) {
+      var n = g.byId[s.id];
+      analogy = 'Selected: ' + n.label + '. ' + (NODE_STORY[n.type] || 'A resource in your cloud.') + (n.crownJewel ? ' This is a crown jewel, the thing an attacker is after.' : '');
+      steps = [];
+    } else if (s && s.type === 'edge') {
+      var e = g.edges.filter(function (x) { return x.id === s.id; })[0];
+      if (e) {
+        analogy = 'Selected: ' + lbl(e.from) + ' to ' + lbl(e.to) + ' (' + e.label + '). ' + (EDGE_STORY[e.kind] || 'A link between two resources.') +
+          (state.severed[e.id] ? ' This door is now closed.' : a.vuln[e.id] ? ' Attackers can use this door right now.' : ' No attack path uses this door.');
+        steps = [];
+      }
+    } else if (s && s.type === 'path') {
+      var sp = selPathEdges();
+      if (sp && sp.length) {
+        analogy = 'Selected attack path: Internet > ' + sp.map(function (x) { return lbl(x.to); }).join(' > ') + '. ' + (sp.every(function (x) { return state.severed[x.id]; }) ? 'Every door on this route is now closed.' : 'Each step below is one door the attacker walks through.');
+        steps = sp.map(function (x) { return lbl(x.from) + ' to ' + lbl(x.to) + ': ' + (EDGE_STORY[x.kind] || 'A weak link between two resources.'); });
+      }
+    }
+    $('story-analogy').textContent = analogy;
+    fillList($('story-steps'), steps);
+
+    if (blocked) {
+      fillCallout($('story-consequence'), 'win', 'Breach path blocked!', key && STORIES[key] ? STORIES[key].celebrate : 'Every route from the Internet to a crown jewel is closed. Nice work.');
+      fillCallout($('story-oneclick'), 'good', 'How to stop it in 1 click', 'Nothing left to sever. Use Restore all to see the attack again.');
+    } else {
+      fillCallout($('story-consequence'), 'bad', 'What happens if you don\'t fix this?', base.consequence);
+      var top = a.choke.edges[0], oneClick = base.oneClick;
+      var staticEdge = key && STORIES[key] && STORIES[key].oneClickEdge;
+      if (!anyVuln) oneClick = oneClick || 'Nothing to sever.';
+      else if (!(staticEdge && a.vuln[staticEdge] && !state.severed[staticEdge]) && top) {
+        var te = g.edges.filter(function (x) { return x.id === top.id; })[0];
+        oneClick = 'Sever ' + lbl(te.from) + ' to ' + lbl(te.to) + ' (' + te.label + '). It sits on ' + top.count + ' of ' + open + ' open attack paths.';
+      } else if (!oneClick && top) {
+        var te2 = g.edges.filter(function (x) { return x.id === top.id; })[0];
+        oneClick = 'Sever ' + lbl(te2.from) + ' to ' + lbl(te2.to) + ' (' + te2.label + '). It sits on ' + top.count + ' of ' + open + ' open attack paths.';
+      }
+      fillCallout($('story-oneclick'), 'good', 'How to stop it in 1 click', oneClick);
+    }
+    renderCase(key);
   }
 
   function refresh() {
@@ -1223,6 +1329,7 @@
   }
 
   function showSelection() {
+    renderStory();
     var s = state.sel, g = state.graph, a = state.analysis, btn = $('sever'), pd = $('pathdetail');
     var sp = selPathEdges();
     if (sp && sp.length) {
