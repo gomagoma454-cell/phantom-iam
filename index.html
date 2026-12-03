@@ -58,6 +58,17 @@
         <div class="metric"><span id="m-blast" class="mval">0%</span><small>Blast Radius %</small></div>
       </div>
     </div>
+    <aside id="news-card" class="card feed-card" aria-label="Cloud Security News and Threat Advisories">
+      <h2>&#128240; Cloud Security News &amp; Threat Advisories</h2>
+      <p class="feed-note">Curated, illustrative best-practice items. Static content, not a live feed.</p>
+      <ul class="feed-list">
+        <li><b>Enforce IMDSv2.</b> Require session tokens on EC2 metadata so SSRF cannot lift role credentials.</li>
+        <li><b>Block public storage.</b> Turn on account-wide S3 Block Public Access and alert on policy changes.</li>
+        <li><b>Short-lived CI/CD secrets.</b> Prefer OIDC federation over long-lived keys stored in pipelines.</li>
+        <li><b>Review PassRole and wildcard admin.</b> Scope <code>iam:PassRole</code> and remove <code>*:*</code> grants.</li>
+        <li><b>Keep snapshots private.</b> Never share RDS or EBS snapshots publicly; watch snapshot-attribute changes.</li>
+      </ul>
+    </aside>
   </section>
   <section class="panel graphwrap">
     <div class="legend">
@@ -102,6 +113,15 @@
         <p id="case-fidelity" class="muted case-fidelity"></p>
       </article>
     </div>
+    <aside id="intel-card" class="card feed-card" aria-label="Live Threat Intel and Defense Brief">
+      <h2>&#128225; Live Threat Intel &amp; Defense Brief</h2>
+      <p class="feed-note">Curated, illustrative brief. Static content, not a live feed. The scenario line follows the selected scenario.</p>
+      <div id="intel-scenario" class="intel-scenario"></div>
+      <div class="intel-grid">
+        <div><h3>Techniques to watch</h3><ul class="feed-list"><li><span class="mitre">T1530</span> Data from cloud storage</li><li><span class="mitre">T1552.005</span> Cloud instance metadata API</li><li><span class="mitre">T1078.004</span> Valid cloud accounts</li><li><span class="mitre">T1098.003</span> Additional cloud roles</li></ul></div>
+        <div><h3>Defense playbook</h3><ul class="feed-list"><li>Arm Defend Live before a breach to block it outright.</li><li>Click it mid-breach: you have 5 s (2.5 s at 2x).</li><li>Sever the critical choke point first.</li><li>Late clicks expose the full records and cost.</li></ul></div>
+      </div>
+    </aside>
   </section>
   <section class="panel side">
     <div class="score">

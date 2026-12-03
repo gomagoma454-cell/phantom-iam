@@ -440,43 +440,68 @@ test('sfxPlan maps events to tone parameters and ignores unknown events', functi
 });
 
 var failed = 0;
-test('reaction threshold is 2.5 s of 1x breach time, 1.25 s of wall time at 2x, and falls back to 1x', function () {
-  assert.strictEqual(E.REACTION_FULL_MS, 2500);
-  assert.strictEqual(E.reactionWallMs(1), 2500);
-  assert.strictEqual(E.reactionWallMs(2), 1250);
-  assert.strictEqual(E.reactionWallMs(0), 2500);
-  assert.strictEqual(E.reactionWallMs(undefined), 2500);
+test('reaction window is 5 effective seconds: 5 s of wall time at 1x, 2.5 s at 2x, and falls back to 1x', function () {
+  assert.strictEqual(E.reactionWindowSec, 5);
+  assert.strictEqual(E.REACTION_FULL_MS, 5000);
+  assert.strictEqual(E.reactionWallMs(1), 5000);
+  assert.strictEqual(E.reactionWallMs(2), 2500);
+  assert.strictEqual(E.reactionWallMs(0), 5000);
+  assert.strictEqual(E.reactionWallMs(undefined), 5000);
 });
 
-test('reactionFullMs is the earlier of 2.5 s and the attack reaching the target', function () {
-  assert.strictEqual(E.reactionFullMs(4000), 2500);
-  assert.strictEqual(E.reactionFullMs(1800), 1800);
-  assert.strictEqual(E.reactionFullMs(undefined), 2500);
-  assert.strictEqual(E.reactionFullMs(0), 2500);
-});
-
-test('reactionShare is linear, bounded and scales the scenario figures proportionally', function () {
+test('reactionShare is a smooth non-linear curve: low for early clicks, high near 5 s, monotonic and bounded', function () {
   var prev = -1;
-  for (var i = 0; i <= 25; i++) { var v = E.reactionShare(i * 100, 2500); assert.ok(v >= prev); prev = v; }
-  assert.strictEqual(E.reactionShare(-5, 2500), 0);
-  assert.strictEqual(E.reactionShare(9999, 2500), 1);
-  assert.strictEqual(E.reactionShare(1250, 2500), 0.5);
-  var b = { records: 106000000, costM: 270 }, half = E.damageAt(b, E.reactionShare(1250, 2500));
+  for (var i = 0; i <= 50; i++) { var v = E.reactionShare(i * 100, 5000); assert.ok(v >= prev && v >= 0 && v <= 1); prev = v; }
+  assert.strictEqual(E.reactionShare(-5, 5000), 0);
+  assert.strictEqual(E.reactionShare(9999, 5000), 1);
+  assert.strictEqual(E.reactionShare(2500, 5000), 0.5);
+  assert.ok(E.reactionShare(500, 5000) < 0.03, 'a 0.5 s click stays very low');
+  assert.ok(E.reactionShare(1500, 5000) < 0.22, 'a 1.5 s click stays low (linear would be 0.3)');
+  assert.ok(E.reactionShare(4000, 5000) > 0.85, 'a 4 s click is much higher (linear would be 0.8)');
+  assert.ok(E.reactionShare(4500, 5000) > 0.95);
+  assert.ok(E.reactionShare(4000, 5000) > 4 * E.reactionShare(1000, 5000));
+  var b = { records: 106000000, costM: 270 }, half = E.damageAt(b, E.reactionShare(2500, 5000));
   assert.strictEqual(half.records, 53000000);
   assert.strictEqual(half.costM, 135);
-  assert.strictEqual(E.damageAt(null, E.reactionShare(1250, 2500)).records, 0);
+  assert.strictEqual(E.damageAt(null, E.reactionShare(2500, 5000)).records, 0);
 });
 
-test('reactiveDefense: earlier clicks expose less, a click at 2.5 s or later is the full attack', function () {
-  var early = E.reactiveDefense(0, 2500), mid = E.reactiveDefense(1000, 2500), late = E.reactiveDefense(2200, 2500), atLimit = E.reactiveDefense(2500, 2500), after = E.reactiveDefense(9000, 2500);
+test('reactiveDefense: earlier clicks expose less, a click at 5 s or later is the full attack', function () {
+  var early = E.reactiveDefense(0, 5000), mid = E.reactiveDefense(2000, 5000), late = E.reactiveDefense(4800, 5000), atLimit = E.reactiveDefense(5000, 5000), after = E.reactiveDefense(9000, 5000);
   assert.ok(early.share > 0 && early.share < mid.share && mid.share < 1, JSON.stringify([early, mid]));
-  assert.strictEqual(early.share, E.CONTAIN_MS / 2500);
-  assert.strictEqual(mid.endMs, 1000 + E.CONTAIN_MS);
+  assert.strictEqual(early.share, E.reactionShare(E.CONTAIN_MS, 5000));
+  assert.strictEqual(mid.endMs, 2000 + E.CONTAIN_MS);
   assert.ok(late.full && late.share === 1, 'containment time pushes a late click to full');
   assert.ok(atLimit.full && after.full && after.share === 1);
   assert.ok(!early.full && !mid.full);
-  assert.strictEqual(E.reactiveDefense(1000, 2500, 0).share, 0.4, 'zero containment time is exactly proportional');
-  assert.ok(E.reactiveDefense(1000, 1800, 0).share > E.reactiveDefense(1000, 2500, 0).share, 'a faster attack makes the same click later');
+  assert.strictEqual(E.reactiveDefense(2500, 5000, 0).share, 0.5, 'zero containment time is exactly the curve value');
+  assert.ok(E.reactiveDefense(1000, 3000, 0).share > E.reactiveDefense(1000, 5000, 0).share, 'a faster attack makes the same click later');
+});
+
+test('every scenario has an attack type with maxRecords and maxCost, and early clicks expose far less than late ones', function () {
+  var types = {};
+  Object.keys(E.PRESETS).forEach(function (k) {
+    var p = E.attackProfile(k);
+    assert.ok(E.ATTACK_TYPES[p.type], k + ' has a known attack type');
+    assert.ok(p.label && p.vector, k);
+    assert.strictEqual(p.maxRecords, E.PRESETS[k].breach.records, k);
+    assert.strictEqual(p.maxCost, E.PRESETS[k].breach.costM, k);
+    assert.ok(/^(case-study|modeled)$/.test(p.recordsSource) && /^(case-study|modeled)$/.test(p.costSource), k);
+    types[p.type] = true;
+    var br = { records: p.maxRecords, costM: p.maxCost };
+    var early = E.damageAt(br, E.reactiveDefense(1000, 5000).share), late = E.damageAt(br, E.reactiveDefense(4000, 5000).share), full = E.damageAt(br, E.reactiveDefense(5000, 5000).share);
+    assert.strictEqual(full.records, p.maxRecords, k);
+    assert.strictEqual(full.costM, p.maxCost, k);
+    if (k === 'hardened') { assert.strictEqual(p.type, 'none'); assert.strictEqual(late.records, 0); return; }
+    assert.ok(early.records < late.records && late.records < full.records + 1, k + ' records');
+    assert.ok(early.costM < late.costM && late.costM <= full.costM, k + ' cost');
+    assert.ok(early.records < 0.25 * p.maxRecords && late.records > 0.7 * p.maxRecords, k + ' early low, late high');
+  });
+  ['public_leak', 'ssrf_imds', 'iam_escalation', 'ransomware', 'db_exfil'].forEach(function (t) { assert.ok(types[t], 'scenario for ' + t); });
+  assert.strictEqual(E.attackProfile('ssrf').recordsSource, 'case-study');
+  assert.strictEqual(E.attackProfile('ssrf').costSource, 'case-study');
+  assert.strictEqual(E.attackProfile('snapshot').recordsSource, 'modeled');
+  assert.strictEqual(E.attackProfile('snapshot').costSource, 'modeled');
 });
 
 test('interceptHop cuts a path at its second hop, or the only hop', function () {
@@ -489,7 +514,8 @@ test('interceptHop cuts a path at its second hop, or the only hop', function () 
 
 test('armed Defend Live strings are exported', function () {
   assert.ok(/ATTACK BLOCKED/.test(E.BANNER_BLOCKED) && !/COMPROMISED/.test(E.BANNER_BLOCKED));
-  assert.ok(/Armed/.test(E.BADGE_ARMED) && /ARMED/.test(E.ARMED_PROMPT));
+  assert.strictEqual(E.BADGE_ARMED, 'DEFENSE ARMED \u2014 PRE-BREACH SHIELD ACTIVE');
+  assert.ok(/armed/i.test(E.ARMED_PROMPT));
 });
 
 test('preset risk scores and Zero-Trust zero paths are unchanged by the defend modes', function () {

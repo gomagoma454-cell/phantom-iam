@@ -243,3 +243,15 @@ kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 
 
 .hud-timer{margin-top:3px;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;color:#ffb020;text-shadow:0 0 10px rgba(255,176,32,.6)}
 .hud-timer.good{color:#2bff9e;text-shadow:0 0 10px #2bff9e}
+
+/* news and threat intel cards: natural height, no stretching, fill the free space under the left and center columns */
+.feed-card{height:auto;align-self:auto}
+.feed-card h2{font-size:12px}
+.feed-note{margin:0 0 6px;font-size:11px;color:var(--muted);font-style:italic}
+.feed-list{margin:0;padding-left:16px;font-size:12px}
+.feed-list li{margin-bottom:4px;overflow-wrap:anywhere}
+.feed-list li:last-child{margin-bottom:0}
+.feed-list code{color:var(--emerald)}
+.feed-card h3{margin:0 0 4px}
+.intel-scenario{margin-bottom:8px;padding:6px 10px;border-left:3px solid var(--purple);background:#120c24;border-radius:4px;font-size:12px;overflow-wrap:anywhere}
+.intel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}

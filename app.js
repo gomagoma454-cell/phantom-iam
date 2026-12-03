@@ -465,6 +465,34 @@
     }
   };
 
+  /* ---------- attack types and per-scenario maxima ---------- */
+  /* Each scenario has one attack type, chosen from its entry vector and the data it ends up reaching. The type only labels and
+     explains the scenario; the numbers come from the scenario itself.
+     maxRecords = breach.records and maxCost = breach.costM, the figures exposed when the attack runs to the crown jewel (ratio 1).
+     Derivation: where recordsBasis names a published incident (Toyota, Capital One, Microsoft, Codecov) maxRecords is that case-study
+     figure; where it says "Illustrative" it is a modeled round number sized to the data class (for example a full production database).
+     maxCost is the case-study total only for Capital One ($80M OCC fine + $190M settlement). Everywhere else it is the modeled
+     industry average of $4.45M (IBM Cost of a Data Breach 2023). A reactive Defend Live click exposes a smoothstep share of both. */
+  var ATTACK_TYPES = {
+    public_leak: { label: 'Public bucket / credential leak', vector: 'Publicly readable storage or leaked credentials give direct access to data and secrets.' },
+    ssrf_imds: { label: 'SSRF to IMDSv1', vector: 'A server-side request forgery reaches the instance metadata service and steals role credentials.' },
+    iam_escalation: { label: 'IAM privilege escalation', vector: 'An over-permissive identity or trust policy is chained up to administrator access.' },
+    supply_chain: { label: 'Supply-chain secret theft', vector: 'Tampered pipeline or shared code runs with production credentials and reads data.' },
+    ransomware: { label: 'Snapshot / ransomware extortion', vector: 'Backups and snapshots are copied or destroyed to extort the owner.' },
+    db_exfil: { label: 'Database exfiltration', vector: 'A database or its snapshot is copied out whole.' },
+    none: { label: 'No viable attack', vector: 'Reference design with no open path.' }
+  };
+  var PRESET_ATTACK = { s3rds: 'public_leak', passrole: 'iam_escalation', hardened: 'none', azure: 'public_leak', eks: 'public_leak', cicd: 'supply_chain',
+    confused: 'iam_escalation', ransom: 'ransomware', ssrf: 'ssrf_imds', rollback: 'iam_escalation', layer: 'supply_chain', snapshot: 'db_exfil' };
+
+  /* { type, label, vector, maxRecords, maxCost (USD millions), recordsSource, costSource } for a preset key. */
+  function attackProfile(key) {
+    var p = PRESETS[key], b = p && p.breach ? p.breach : {}, t = PRESET_ATTACK[key] || 'none', at = ATTACK_TYPES[t];
+    return { type: t, label: at.label, vector: at.vector, maxRecords: Number(b.records) || 0, maxCost: Number(b.costM) || 0,
+      recordsSource: /^Illustrative/.test(b.recordsBasis || '') || t === 'none' ? 'modeled' : 'case-study',
+      costSource: b.costBasis === AVG_COST || t === 'none' ? 'modeled' : 'case-study' };
+  }
+
   /* ---------- helpers ---------- */
   function arr(x) { return x === undefined || x === null ? [] : Array.isArray(x) ? x : [x]; }
 
@@ -1479,30 +1507,28 @@
 
   /* ---------- Defend Live: armed (pre-breach) and reactive (reaction-time) modes (pure) ---------- */
   var BANNER_BLOCKED = '\uD83D\uDEE1\uFE0F ATTACK BLOCKED: Defend Live Intercepted the Breach, 0 Records Exposed';
-  var BADGE_ARMED = 'Defend Live Armed: next Simulate Breach will be blocked';
-  var ARMED_PROMPT = '\uD83D\uDEE1\uFE0F DEFEND LIVE ARMED: press Simulate Breach and the attack will be intercepted';
-  /* Reaction threshold in 1x breach milliseconds. Clicking at or after this point, or once the attack reaches the target
+  var BADGE_ARMED = 'DEFENSE ARMED \u2014 PRE-BREACH SHIELD ACTIVE';
+  var ARMED_PROMPT = '\uD83D\uDEE1\uFE0F Press Simulate Breach: the armed shield will intercept the attack';
+  /* Reactive defense window in effective seconds (breach time at 1x). Simulation time advances at 1x or 2x, so the same 5 effective
+     seconds take 5 s of wall time at 1x and 2.5 s at 2x. Clicking at or after this point, or once the attack reaches the target
      (whichever is earlier), lets the full scenario figures through. */
-  var REACTION_FULL_MS = 2500;
-  /* Time the defense needs to contain the attack once Defend Live is clicked, in 1x breach milliseconds. */
+  var reactionWindowSec = 5;
+  var REACTION_FULL_MS = reactionWindowSec * 1000;
+  /* Time the defense needs to contain the attack once Defend Live is clicked, in effective milliseconds. */
   var CONTAIN_MS = 300;
 
-  /* Wall-clock seconds the user has at a given speed. The attack runs on 1x breach time, so 2x halves it (1.25 s). */
+  /* Wall-clock milliseconds the user has at a given speed (2x halves it). */
   function reactionWallMs(speed) {
     var s = Number(speed) > 0 ? Number(speed) : 1;
     return Math.round(REACTION_FULL_MS / s);
   }
 
-  /* Breach time (ms) at which the attack has done all the damage it can: the earlier of 2.5 s and the target being reached. */
-  function reactionFullMs(crownMs) {
-    var c = Number(crownMs);
-    return c > 0 && c < REACTION_FULL_MS ? c : REACTION_FULL_MS;
-  }
-
-  /* Share of the scenario figures exposed after ms of uncontained attack. Linear, 0 to 1. */
+  /* Share (0 to 1) of the scenario maxRecords / maxCost exposed after ms of uncontained attack. Smoothstep of t / window, so
+     a 0.5 s click stays very low (3%, about 7% with the containment delay) and clicks around 4 s to 5 s approach the full figures (90% to 100%). */
   function reactionShare(ms, fullMs) {
     var f = Number(fullMs) > 0 ? Number(fullMs) : REACTION_FULL_MS, m = Number(ms) || 0;
-    return Math.max(0, Math.min(1, m / f));
+    var x = Math.max(0, Math.min(1, m / f));
+    return x * x * (3 - 2 * x);
   }
 
   /* Result of clicking Defend Live clickMs into a running breach. Damage keeps accruing until containment finishes at endMs. */
@@ -1700,7 +1726,7 @@
     exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport,
     buildPhasePlan: buildPhasePlan, phaseAt: phaseAt, damageAt: damageAt, defendTimeline: defendTimeline, defendOutcome: defendOutcome, sfxPlan: sfxPlan,
-    BANNER_BLOCKED: BANNER_BLOCKED, BADGE_ARMED: BADGE_ARMED, ARMED_PROMPT: ARMED_PROMPT, REACTION_FULL_MS: REACTION_FULL_MS, CONTAIN_MS: CONTAIN_MS, reactionWallMs: reactionWallMs, reactionFullMs: reactionFullMs, reactionShare: reactionShare, reactiveDefense: reactiveDefense, interceptHop: interceptHop,
+    ATTACK_TYPES: ATTACK_TYPES, PRESET_ATTACK: PRESET_ATTACK, attackProfile: attackProfile, reactionWindowSec: reactionWindowSec, BANNER_BLOCKED: BANNER_BLOCKED, BADGE_ARMED: BADGE_ARMED, ARMED_PROMPT: ARMED_PROMPT, REACTION_FULL_MS: REACTION_FULL_MS, CONTAIN_MS: CONTAIN_MS, reactionWallMs: reactionWallMs, reactionShare: reactionShare, reactiveDefense: reactiveDefense, interceptHop: interceptHop,
     BANNER_CONTAINED: BANNER_CONTAINED, BANNER_DEFEND: BANNER_DEFEND, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -1712,7 +1738,13 @@
   var state = { storyKey: null, initialPaths: 0, graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
     speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {}, pos: {}, fx: [], sfx: false };
   var sim = null;
-  var defendArmed = false; /* Defend Live clicked before a breach: the next Simulate Breach is blocked. Survives breach runs. */
+  /* Defense / simulation state, kept separate so one never wipes the other.
+     isSimulating: a breach animation is running. defendArmed: Defend Live was clicked before a breach, so the next Simulate Breach
+     is blocked; Simulate Breach never clears it (only a second Defend Live click or Reset does). defendActive: the shield is
+     currently acting (armed run intercepting, or a reactive click containing). breachStartTime: timestamp of the first frame of the
+     running breach (ms, rAF clock). defendClickedAt: effective breach milliseconds at which a reactive Defend Live click landed, or null. */
+  var isSimulating = false, defendArmed = false, defendActive = false, breachStartTime = null, defendClickedAt = null;
+  api.defenseState = function () { return { isSimulating: isSimulating, defendArmed: defendArmed, defendActive: defendActive, breachStartTime: breachStartTime, defendClickedAt: defendClickedAt, reactionWindowSec: reactionWindowSec }; };
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -1893,6 +1925,13 @@
 
   function renderStory() {
     if (!$('story-panel') || !state.graph || !state.analysis) return;
+    var intel = $('intel-scenario');
+    if (intel) {
+      var ap = attackProfile(state.storyKey || state.presetKey);
+      intel.textContent = state.storyKey && ap.type !== 'none'
+        ? 'Scenario attack type: ' + ap.label + '. Max exposure ' + fmtInt(ap.maxRecords) + ' records, $' + ap.maxCost.toFixed(2) + 'M (records: ' + ap.recordsSource + ', cost: ' + ap.costSource + ').'
+        : 'Scenario attack type: none for this topology. Load a preset to see its maximum exposure.';
+    }
     var g = state.graph, a = state.analysis, key = state.storyKey, s = state.sel;
     var open = a.paths.length, anyVuln = Object.keys(a.vuln).length > 0;
     var sevCount = Object.keys(state.severed).length;
@@ -2357,8 +2396,9 @@
     }
   }
 
-  /* 1-click severing of red edges and nodes is available while Defend Live is armed and no breach is running. */
-  function isDefending() { return defendArmed && (!sim || sim.mode === 'proactive'); }
+  /* 1-click severing of red edges and nodes works whenever Defend Live is armed or a breach is running. The Sever buttons and the S key
+     work at any time. */
+  function isDefending() { return defendArmed || (!!sim && sim.mode === 'breach'); }
 
   /* Badge shown while Defend Live is armed. */
   function updateProactive() {
@@ -2370,6 +2410,7 @@
     if (sim && sim.raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sim.raf);
     var had = !!sim;
     sim = null;
+    isSimulating = false; defendActive = false; breachStartTime = null; defendClickedAt = null;
     if (clear) defendArmed = false;
     setSimUi();
     hudShow(false);
@@ -2386,7 +2427,8 @@
     sim.raf = requestAnimationFrame(simStep);
   }
 
-  function activeBreach() { return currentBreach(); }
+  /* Scenario maxima for the damage ticker: maxRecords and maxCost of the scenario's attack type. */
+  function activeBreach() { var p = attackProfile(state.presetKey); return { records: p.maxRecords, costM: p.maxCost }; }
   function activeFull() { return damageAt(activeBreach(), 1); }
 
   function simulate() {
@@ -2411,10 +2453,11 @@
       hops.push(h);
     });
     var crownMs = Math.min.apply(null, hops.filter(function (h) { return h.last; }).map(function (h) { return h.endMs; }));
-    logLine('info', '[sim] breach simulation started: ' + paths.length + ' path(s), speed ' + state.speed + 'x' + (defendArmed ? ', Defend Live armed: the attack will be intercepted' : ''));
+    logLine('info', '[sim] breach simulation started (' + attackProfile(state.presetKey).label + '): ' + paths.length + ' path(s), speed ' + state.speed + 'x' + (defendArmed ? ', Defend Live armed: the attack will be intercepted' : ''));
     /* defendArmed is read, never cleared: it stays armed for the next run. */
     sim = { mode: 'breach', plan: plan, paths: paths, hops: hops, t: 0, last: null, raf: null, started: {}, done: {}, phase: -1, shield: false, crown: false,
-      armedRun: defendArmed, crownMs: crownMs, fullMs: reactionFullMs(crownMs), defense: null, blocked: {}, reached: {}, rawMs: 0 };
+      armedRun: defendArmed, crownMs: crownMs, fullMs: REACTION_FULL_MS, defense: null, blocked: {}, reached: {}, rawMs: 0 };
+    isSimulating = true; defendActive = defendArmed; defendClickedAt = null; breachStartTime = null;
     startLoop();
   }
 
@@ -2482,17 +2525,19 @@
   function reactToBreach() {
     if (sim.defense) { logLine('info', '[defend] already responding to this breach'); return; }
     var clickMs = sim.t, r = reactiveDefense(clickMs, sim.fullMs);
+    defendClickedAt = clickMs; defendActive = true;
     sim.defense = { share: r.share, full: r.full, endMs: r.endMs, clickMs: clickMs, wallMs: 0, result: null };
     if (Object.keys(sim.reached).length) { sim.defense.full = true; sim.defense.share = 1; }
     $('hud').className = 'hud defend';
     setSimUi();
     var at = (clickMs / state.speed / 1000).toFixed(1);
     if (sim.defense.full) {
+      defendActive = false;
       hudTimer('Too late', false);
       logLine('bad', '[defend] Defend Live clicked ' + at + 's into the breach (' + state.speed + 'x), after the attack reached its full impact. Full exposure.');
     } else {
       hudTimer('Containing', true);
-      logLine('info', '[defend] Defend Live clicked ' + at + 's into the breach (' + state.speed + 'x). Containing, locking in ' + Math.round(r.share * 100) + '% of the scenario figures.');
+      logLine('info', '[defend] Defend Live clicked ' + at + 's into the breach (' + state.speed + 'x). Partial containment, locking in ' + Math.round(r.share * 100) + '% of the scenario maxima (' + fmtInt(Math.round(attackProfile(state.presetKey).maxRecords * r.share)) + ' records).');
     }
   }
 
@@ -2511,7 +2556,7 @@
 
   function simStep(ts) {
     if (!sim) return;
-    if (sim.last === null) sim.last = ts;
+    if (sim.last === null) { sim.last = ts; breachStartTime = ts; }
     var raw = Math.min(ts - sim.last, 100); // clamp so hidden tabs or stalls cannot skip hops
     sim.t += raw * state.speed; sim.last = ts;
     sim.rawMs = raw;
@@ -2549,6 +2594,21 @@
         }
       });
     }
+    /* Edges the operator severed by hand during the breach stop any path that has not yet crossed them. */
+    sim.paths.forEach(function (p, pi) {
+      if (sim.blocked[pi] || sim.reached[pi]) return;
+      var cut = p.filter(function (e, k) { return state.severed[e.id] && !sim.done[pi + ':' + k]; })[0];
+      if (!cut) return;
+      sim.blocked[pi] = true; dirty = true;
+      logLine('info', '[defend] operator severed ' + cut.id + ': attack path ' + (pi + 1) + ' stopped');
+    });
+    if (!sim.armedRun && !sim.defense && !Object.keys(sim.reached).length && sim.paths.every(function (p, i) { return sim.blocked[i]; })) {
+      /* Every path was cut by hand: counts as a click now, with no extra containment delay. */
+      var sr = reactionShare(sim.t, sim.fullMs);
+      sim.defense = { share: sr, full: false, endMs: sim.t, clickMs: sim.t, wallMs: 0, result: null };
+      defendClickedAt = sim.t; defendActive = true;
+      $('hud').className = 'hud defend';
+    }
     sim.hops.forEach(function (h) {
       if (sim.blocked[h.pathIndex]) return;
       if (!sim.started[h.key] && sim.t >= h.startMs) {
@@ -2574,8 +2634,13 @@
       hudPhase('Attack failed: Defend Live intercepted every path');
       logLine('info', '[defend] ' + BANNER_BLOCKED + '. $0 breach cost.');
       playSfx('win');
-      sim = null; setSimUi(); draw();
+      sim = null; isSimulating = false; defendActive = false; setSimUi(); draw();
       return;
+    }
+    if (def && !def.result && !def.full && Object.keys(sim.reached).length) {
+      /* The attack reached the crown jewel before containment finished: too late, the full figures land. */
+      def.full = true; def.share = 1; defendActive = false; hudTimer('Too late', false);
+      logLine('bad', '[defend] the attack reached the crown jewel before containment finished. Full exposure.');
     }
     if (def && !def.result && !def.full && sim.t >= def.endMs) {
       /* Containment complete: every path still open is cut and the tally locks at the scaled share. */
@@ -2588,17 +2653,17 @@
       hudPhase('Reaction time: ' + secs.toFixed(1) + 's. Damage locked in at ' + fmtInt(dmg.records) + ' records');
       logLine('info', '[defend] ' + BANNER_CONTAINED + ' Reaction time ' + secs.toFixed(1) + 's, locked at ' + fmtInt(dmg.records) + ' records / $' + dmg.costM.toFixed(2) + 'M');
       playSfx('win');
-      sim = null; setSimUi(); draw();
+      sim = null; isSimulating = false; defendActive = false; setSimUi(); draw();
       return;
     }
     if (!sim.armedRun) {
       var rx = reactionShare(sim.t, sim.fullMs), uncontained = !def || def.full;
       if (!def) {
-        var leftMs = Math.max(0, (sim.fullMs - sim.t) / state.speed);
+        var leftMs = Math.max(0, (Math.min(sim.fullMs, sim.crownMs) - sim.t) / state.speed);
         hudTimer(leftMs > 0 ? (leftMs / 1000).toFixed(1) + 's' : 'Full impact', false);
-        hudBar(1 - rx);
+        hudBar(1 - Math.min(1, sim.t / sim.fullMs));
       }
-      /* Ticker: climbs to the full figures by the 2.5 s mark, never behind the exfiltration phase. */
+      /* Ticker: climbs along the smoothstep curve to the full figures by the 5 s mark, never behind the exfiltration phase. */
       hudDamage(damageAt(activeBreach(), uncontained && pa.index === 3 ? Math.max(rx, pa.done ? 1 : pa.progress) : rx));
     }
     if (dirty) { draw(); live = $('fxlive'); }
@@ -2621,10 +2686,10 @@
     if (pa.done) {
       var n = Object.keys(state.compromised).length;
       hudDamage(activeFull());
-      hudBanner(def && def.full ? BANNER_BREACHED : 'Breach simulation complete: ' + n + ' node(s) compromised', 'bad');
-      if (def && def.full) { hudTimer('Breached', false); playSfx('lose'); }
+      hudBanner(BANNER_BREACHED, 'bad');
+      hudTimer('Breached', false); playSfx('lose');
       logLine('info', '[sim] simulation complete, ' + n + ' node(s) compromised');
-      sim = null; setSimUi(); draw();
+      sim = null; isSimulating = false; defendActive = false; setSimUi(); draw();
       return;
     }
     sim.raf = requestAnimationFrame(simStep);

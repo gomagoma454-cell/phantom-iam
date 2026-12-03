@@ -466,11 +466,13 @@ t('Armed mode: Defend Live before a breach arms with 0 records and $0, no attack
   assert.ok(isArmed());
   assert.notStrictEqual(ids.hud.style.display, 'none');
   assert.ok(/ defend/.test(ids.hud.className));
-  assert.ok(/DEFEND LIVE ARMED/.test(ids['hud-phase'].textContent));
+  assert.ok(/armed shield/.test(ids['hud-phase'].textContent));
   assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 0');
   assert.strictEqual(ids['hud-cost'].textContent, 'Estimated Breach Cost: $0.00M');
   assert.strictEqual(rafQ.length, 0, 'no animation loop, nothing attacks');
-  assert.strictEqual(ids['hud-badge'].textContent, api.BADGE_ARMED);
+  assert.strictEqual(ids['hud-badge'].textContent, 'DEFENSE ARMED \u2014 PRE-BREACH SHIELD ACTIVE');
+  assert.strictEqual(api.defenseState().defendArmed, true);
+  assert.strictEqual(api.defenseState().isSimulating, false);
   key('r');
   assert.ok(!isArmed(), 'reset disarms');
 });
@@ -561,25 +563,25 @@ t('Reactive mode: Defend Live mid-breach does not restart or stop the breach, an
 
 t('Reactive mode: clicking earlier exposes proportionally fewer records and cost', function () {
   sel('s3rds');
-  var r1 = reactAt(3); key('r');
+  var r1 = reactAt(5); key('r');
   var c1 = costOf(ids['hud-cost']);
-  var r2 = reactAt(10);
+  var r2 = reactAt(20);
   var c2 = costOf(ids['hud-cost']);
-  var r3 = reactAt(18);
+  var r3 = reactAt(40);
   var c3 = costOf(ids['hud-cost']);
   assert.ok(r1 > 0 && r1 < r2 && r2 < r3 && r3 < FULL_S3, [r1, r2, r3].join());
   assert.ok(c1 < c2 && c2 < c3 && c3 < 4.45 + 1e-9, [c1, c2, c3].join());
   /* proportional to the scenario figure: same share on another scenario scales with that scenario's records */
   key('r'); sel('passrole');
-  var p1 = reactAt(10);
-  assert.ok(Math.abs(p1 / 106000000 - r2 / FULL_S3) < 0.02, 'same click time, same share of each scenario: ' + p1 / 106000000 + ' vs ' + r2 / FULL_S3);
+  var p1 = reactAt(20);
+  assert.ok(Math.abs(p1 / 106000000 - r2 / FULL_S3) < 0.1, 'same click time, same share of each scenario: ' + p1 / 106000000 + ' vs ' + r2 / FULL_S3);
   assert.ok(costOf(ids['hud-cost']) > 20, 'scenario cost scales too');
   key('r'); sel('s3rds');
 });
 
-t('Reactive mode: clicking at about 2.5 s or after the attack has progressed gives the full scenario records and cost', function () {
+t('Reactive mode: clicking at about 5 s or after the attack has progressed gives the full scenario records and cost', function () {
   sel('s3rds');
-  var late = reactAt(30);
+  var late = reactAt(60);
   assert.strictEqual(late, FULL_S3);
   assert.strictEqual(costOf(ids['hud-cost']), 4.45);
   assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BREACHED);
@@ -593,27 +595,27 @@ t('Reactive mode: clicking at about 2.5 s or after the attack has progressed giv
   key('r');
 });
 
-t('Reactive mode: the ticker climbs with time and reaches the full figures by 2.5 s', function () {
+t('Reactive mode: the ticker climbs with time and reaches the full figures by 5 s', function () {
   sel('s3rds');
   ids.simulate.click();
   var prev = -1;
-  for (var i = 0; i < 27; i++) { step(1); var r = recs(); assert.ok(r >= prev); prev = r; }
-  assert.strictEqual(prev, FULL_S3, 'full by about 2.5 s of 1x time');
+  for (var i = 0; i < 52; i++) { step(1); var r = recs(); assert.ok(r >= prev); prev = r; }
+  assert.strictEqual(prev, FULL_S3, 'full by about 5 s of 1x time');
   runSim();
   key('r');
 });
 
-t('Reactive mode: the 2.5 s threshold is breach time, so 2x gives half the wall-clock time', function () {
-  assert.strictEqual(api.reactionWallMs(1), 2500);
-  assert.strictEqual(api.reactionWallMs(2), 1250);
+t('Reactive mode: the 5 s window is breach time, so 2x gives half the wall-clock time', function () {
+  assert.strictEqual(api.reactionWallMs(1), 5000);
+  assert.strictEqual(api.reactionWallMs(2), 2500);
   sel('s3rds');
-  var oneX = reactAt(14);
+  var oneX = reactAt(26);
   key('r');
-  assert.ok(oneX < FULL_S3, 'about 1.3 s at 1x is partial');
+  assert.ok(oneX < FULL_S3, 'about 2.6 s at 1x is partial');
   ids.speed.click();
   assert.strictEqual(ids.speed.textContent, '2x');
-  var twoX = reactAt(14);
-  assert.strictEqual(twoX, FULL_S3, 'the same number of frames at 2x is about 2.6 s of breach time: full');
+  var twoX = reactAt(26);
+  assert.strictEqual(twoX, FULL_S3, 'the same number of frames at 2x is about 5.2 s of breach time: full');
   assert.ok(/\(2x\)/.test(ids['console-body'].textContent));
   key('r');
   ids.speed.click();
@@ -629,6 +631,93 @@ t('Reactive mode: a repeated click does not restart or double count', function (
   runSim();
   assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent));
   key('r');
+});
+
+t('Reactive mode: for every scenario an early click exposes far less than a late click, and no click is the full figure', function () {
+  Object.keys(api.PRESETS).forEach(function (k) {
+    if (k === 'hardened') return;
+    sel(k);
+    var max = api.attackProfile(k).maxRecords, maxCost = api.attackProfile(k).maxCost;
+    var early = reactAt(5), earlyCost = costOf(ids['hud-cost']); key('r');
+    var late = reactAt(42), lateCost = costOf(ids['hud-cost']); key('r');
+    ids.simulate.click(); runSim();
+    var none = recs(), noneCost = costOf(ids['hud-cost']);
+    assert.ok(early > 0 && early < 0.2 * max, k + ' early ' + early + ' of ' + max);
+    assert.ok(late > 0.8 * max && late <= max, k + ' late ' + late + ' of ' + max);
+    assert.ok(earlyCost < lateCost && lateCost <= maxCost + 1e-9, k + ' cost');
+    assert.ok(/CONTAINED/.test(ids['hud-banner'].textContent) || /COMPROMISED/.test(ids['hud-banner'].textContent) || none === max, k);
+    assert.strictEqual(none, max, k + ' with no click the full records land');
+    assert.strictEqual(noneCost, maxCost, k + ' with no click the full cost lands');
+    assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BREACHED, k);
+    key('r');
+  });
+  sel('s3rds');
+});
+
+t('State: Simulate Breach never wipes a pre-armed Defend Live, and the named state tracks breach and reaction', function () {
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  assert.strictEqual(api.defenseState().defendArmed, true);
+  ids.simulate.click();
+  var st = api.defenseState();
+  assert.strictEqual(st.defendArmed, true, 'armed survives Simulate Breach');
+  assert.strictEqual(st.isSimulating, true);
+  step(3);
+  assert.ok(api.defenseState().breachStartTime !== null, 'breachStartTime recorded');
+  runSim();
+  assert.strictEqual(api.defenseState().defendArmed, true);
+  assert.strictEqual(api.defenseState().isSimulating, false);
+  key('r');
+  assert.strictEqual(api.defenseState().defendArmed, false, 'reset clears it');
+  assert.strictEqual(api.defenseState().reactionWindowSec, 5);
+  ids.simulate.click(); step(20);
+  assert.strictEqual(api.defenseState().defendArmed, false, 'Simulate first starts unarmed');
+  ids['defend-live-btn'].click();
+  var s2 = api.defenseState();
+  assert.strictEqual(s2.defendClickedAt, 1900, '20 frames of 100 ms, the first sets the baseline');
+  assert.strictEqual(s2.defendActive, true);
+  assert.strictEqual(s2.defendArmed, false, 'a reactive click does not arm');
+  runSim();
+  assert.strictEqual(api.defenseState().isSimulating, false);
+  assert.strictEqual(api.defenseState().defendClickedAt, 1900, 'kept as the last result after the run');
+  assert.strictEqual(api.defenseState().defendActive, false);
+  key('r');
+  assert.strictEqual(api.defenseState().defendClickedAt, null, 'cleared by reset');
+});
+
+t('Severing works at any time: one click while armed or mid-breach, and the Sever button when idle', function () {
+  sel('s3rds');
+  /* idle and unarmed: a click inspects, the Sever button severs */
+  var open0 = ids.pathcount.textContent;
+  hotEdge().fire('click');
+  assert.strictEqual(ids.pathcount.textContent, open0, 'unarmed idle click only selects');
+  ids.sever.click();
+  assert.notStrictEqual(ids.pathcount.textContent, open0, 'Sever button works while idle');
+  ids.restore.click();
+  /* mid-breach: one click on a red edge severs it and stops the attack */
+  ids.simulate.click(); step(5);
+  var open1 = ids.pathcount.textContent;
+  hotEdge().fire('click');
+  assert.notStrictEqual(ids.pathcount.textContent, open1, 'mid-breach edge click severed');
+  severAllRed();
+  runSim();
+  assert.ok(recs() < FULL_S3, 'severing mid-breach limits the damage: ' + recs());
+  assert.ok(/severed/.test(ids['console-body'].textContent));
+  key('r');
+});
+
+t('News and Threat Intel cards exist, are static and labeled illustrative, and use natural height', function () {
+  var css = fs.readFileSync(path.join(__dirname, '..', 'style.css'), 'utf8');
+  assert.ok(htmlIds.indexOf('news-card') >= 0 && htmlIds.indexOf('intel-card') >= 0);
+  assert.ok(/Cloud Security News &amp; Threat Advisories/.test(html) && /Live Threat Intel &amp; Defense Brief/.test(html));
+  assert.ok((html.match(/not a live feed/gi) || []).length >= 2, 'both cards say they are curated and static');
+  assert.ok(html.indexOf('news-card') < html.indexOf('class="panel graphwrap"'), 'news card is in the left column');
+  assert.ok(html.indexOf('intel-card') > html.indexOf('id="story-panel"') && html.indexOf('intel-card') < html.indexOf('class="panel side"'), 'intel card is under the center column');
+  var rules = css.slice(css.indexOf('/* news and threat intel cards'));
+  assert.ok(!/height:100%|align-self:stretch|min-height|margin-top:\s*[3-9]\dpx/.test(rules), 'no stretching, min-heights or big margins');
+  sel('ssrf');
+  assert.ok(/SSRF to IMDSv1/.test(ids['intel-scenario'].textContent) && /106,000,000/.test(ids['intel-scenario'].textContent));
+  sel('s3rds');
 });
 
 t('SFX toggle is off by default and silent without Web Audio', function () {
@@ -737,7 +826,7 @@ t('Defend Live restores severed edges, fits the graph, and one click on a red ed
   ids.zin.click(); ids.zin.click();
   ids['defend-live-btn'].click();
   assert.notStrictEqual(ids.score.textContent, '0', 'severed edges restored');
-  assert.ok(/ defend/.test(ids.hud.className) && /DEFEND LIVE ARMED/.test(ids['hud-phase'].textContent));
+  assert.ok(/ defend/.test(ids.hud.className) && /armed shield/.test(ids['hud-phase'].textContent));
   assert.ok(Math.abs(viewK() - framedK) < 1e-9, 'auto-fit');
   var vp = ids.graph.children[0];
   var hot = vp.children.filter(function (c) { return /haunted/.test(c.className); })[0];
