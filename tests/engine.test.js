@@ -440,48 +440,56 @@ test('sfxPlan maps events to tone parameters and ignores unknown events', functi
 });
 
 var failed = 0;
-test('defend window length halves at 2x speed and falls back to 1x', function () {
-  assert.strictEqual(E.defendWindowMs(1), 8000);
-  assert.strictEqual(E.defendWindowMs(2), 4000);
-  assert.strictEqual(E.defendWindowMs(0), 8000);
-  assert.strictEqual(E.defendWindowMs(undefined), 8000);
+test('reaction threshold is 2.5 s of 1x breach time, 1.25 s of wall time at 2x, and falls back to 1x', function () {
+  assert.strictEqual(E.REACTION_FULL_MS, 2500);
+  assert.strictEqual(E.reactionWallMs(1), 2500);
+  assert.strictEqual(E.reactionWallMs(2), 1250);
+  assert.strictEqual(E.reactionWallMs(0), 2500);
+  assert.strictEqual(E.reactionWallMs(undefined), 2500);
 });
 
-test('escalation curve is monotonic, bounded and convex, and scales the breach figures', function () {
+test('reactionFullMs is the earlier of 2.5 s and the attack reaching the target', function () {
+  assert.strictEqual(E.reactionFullMs(4000), 2500);
+  assert.strictEqual(E.reactionFullMs(1800), 1800);
+  assert.strictEqual(E.reactionFullMs(undefined), 2500);
+  assert.strictEqual(E.reactionFullMs(0), 2500);
+});
+
+test('reactionShare is linear, bounded and scales the scenario figures proportionally', function () {
   var prev = -1;
-  for (var i = 0; i <= 20; i++) { var v = E.escalationCurve(i / 20); assert.ok(v >= prev); prev = v; }
-  assert.strictEqual(E.escalationCurve(-1), 0);
-  assert.strictEqual(E.escalationCurve(5), 1);
-  assert.ok(E.escalationCurve(0.5) < 0.5);
-  var b = { records: 296000, costM: 41.5 }, a = E.escalationAt(b, 2000, 10000), c = E.escalationAt(b, 6000, 10000), z = E.escalationAt(b, 99999, 10000);
-  assert.ok(c.records > a.records && c.costM > a.costM && a.records > 0);
-  assert.strictEqual(z.records, 296000);
-  assert.strictEqual(E.escalationAt(b, 0, 10000).records, 0);
-  assert.strictEqual(E.escalationAt(null, 500, 1000).records, 0);
+  for (var i = 0; i <= 25; i++) { var v = E.reactionShare(i * 100, 2500); assert.ok(v >= prev); prev = v; }
+  assert.strictEqual(E.reactionShare(-5, 2500), 0);
+  assert.strictEqual(E.reactionShare(9999, 2500), 1);
+  assert.strictEqual(E.reactionShare(1250, 2500), 0.5);
+  var b = { records: 106000000, costM: 270 }, half = E.damageAt(b, E.reactionShare(1250, 2500));
+  assert.strictEqual(half.records, 53000000);
+  assert.strictEqual(half.costM, 135);
+  assert.strictEqual(E.damageAt(null, E.reactionShare(1250, 2500)).records, 0);
 });
 
-test('reactiveOutcome locks in contained, or finalizes on crown jewel or expired window', function () {
-  var W = 8000;
-  assert.strictEqual(E.reactiveOutcome({ paths: [{ blocked: false, reached: false }], elapsedMs: 100, windowMs: W }).status, 'running');
-  var ok = E.reactiveOutcome({ paths: [{ blocked: true }, { blocked: true }], elapsedMs: 3100, windowMs: W });
-  assert.strictEqual(ok.status, 'contained'); assert.strictEqual(ok.responseMs, 3100); assert.strictEqual(ok.banner, E.BANNER_CONTAINED);
-  var half = E.reactiveOutcome({ paths: [{ blocked: true }, { blocked: false }], elapsedMs: 3100, windowMs: W });
-  assert.strictEqual(half.status, 'running');
-  var exp = E.reactiveOutcome({ paths: [{ blocked: true }, { blocked: false }], elapsedMs: 8000, windowMs: W });
-  assert.strictEqual(exp.status, 'breached'); assert.strictEqual(exp.reason, 'expired'); assert.strictEqual(exp.banner, E.BANNER_BREACHED);
-  var crown = E.reactiveOutcome({ paths: [{ blocked: false, reached: true }], elapsedMs: 10, windowMs: W });
-  assert.strictEqual(crown.reason, 'crown');
-  assert.strictEqual(E.reactiveOutcome({ paths: [{ blocked: true }], elapsedMs: 9000, windowMs: W }).status, 'contained', 'blocking beats a late timer');
+test('reactiveDefense: earlier clicks expose less, a click at 2.5 s or later is the full attack', function () {
+  var early = E.reactiveDefense(0, 2500), mid = E.reactiveDefense(1000, 2500), late = E.reactiveDefense(2200, 2500), atLimit = E.reactiveDefense(2500, 2500), after = E.reactiveDefense(9000, 2500);
+  assert.ok(early.share > 0 && early.share < mid.share && mid.share < 1, JSON.stringify([early, mid]));
+  assert.strictEqual(early.share, E.CONTAIN_MS / 2500);
+  assert.strictEqual(mid.endMs, 1000 + E.CONTAIN_MS);
+  assert.ok(late.full && late.share === 1, 'containment time pushes a late click to full');
+  assert.ok(atLimit.full && after.full && after.share === 1);
+  assert.ok(!early.full && !mid.full);
+  assert.strictEqual(E.reactiveDefense(1000, 2500, 0).share, 0.4, 'zero containment time is exactly proportional');
+  assert.ok(E.reactiveDefense(1000, 1800, 0).share > E.reactiveDefense(1000, 2500, 0).share, 'a faster attack makes the same click later');
 });
 
-test('proactive status reports blocked only when no armed path remains open', function () {
-  assert.strictEqual(E.BANNER_PROACTIVE, 'Proactive Defense Armed \u2014 Attack Paths Blocked Before Breach');
-  var s = E.proactiveStatus(4, 0);
-  assert.ok(s.blocked && s.share === 0 && s.badge === E.BANNER_PROACTIVE);
-  var p = E.proactiveStatus(4, 1);
-  assert.ok(!p.blocked && p.share === 0.25 && /1 attack path still open/.test(p.badge));
-  assert.strictEqual(E.proactiveShare(4, 9), 1);
-  assert.strictEqual(E.proactiveShare(0, 0), 0);
+test('interceptHop cuts a path at its second hop, or the only hop', function () {
+  assert.strictEqual(E.interceptHop(1), 0);
+  assert.strictEqual(E.interceptHop(2), 1);
+  assert.strictEqual(E.interceptHop(6), 1);
+  var path = load('s3rds').a.paths[0];
+  assert.ok(E.interceptHop(path.length) < path.length - 1 || path.length === 1, 'never the crown jewel hop');
+});
+
+test('armed Defend Live strings are exported', function () {
+  assert.ok(/ATTACK BLOCKED/.test(E.BANNER_BLOCKED) && !/COMPROMISED/.test(E.BANNER_BLOCKED));
+  assert.ok(/Armed/.test(E.BADGE_ARMED) && /ARMED/.test(E.ARMED_PROMPT));
 });
 
 test('preset risk scores and Zero-Trust zero paths are unchanged by the defend modes', function () {

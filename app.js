@@ -1477,49 +1477,44 @@
     return { status: 'running', banner: '', responseMs: null };
   }
 
-  /* ---------- Proactive Defense and Reactive Defense Window (pure) ---------- */
-  var BANNER_PROACTIVE = 'Proactive Defense Armed \u2014 Attack Paths Blocked Before Breach';
-  var PROACTIVE_PROMPT = '\uD83D\uDEE1\uFE0F PROACTIVE DEFENSE ARMED: Sever choke points now, before the breach starts';
-  var DEFEND_WINDOW_BASE_MS = 8000;
+  /* ---------- Defend Live: armed (pre-breach) and reactive (reaction-time) modes (pure) ---------- */
+  var BANNER_BLOCKED = '\uD83D\uDEE1\uFE0F ATTACK BLOCKED: Defend Live Intercepted the Breach, 0 Records Exposed';
+  var BADGE_ARMED = 'Defend Live Armed: next Simulate Breach will be blocked';
+  var ARMED_PROMPT = '\uD83D\uDEE1\uFE0F DEFEND LIVE ARMED: press Simulate Breach and the attack will be intercepted';
+  /* Reaction threshold in 1x breach milliseconds. Clicking at or after this point, or once the attack reaches the target
+     (whichever is earlier), lets the full scenario figures through. */
+  var REACTION_FULL_MS = 2500;
+  /* Time the defense needs to contain the attack once Defend Live is clicked, in 1x breach milliseconds. */
+  var CONTAIN_MS = 300;
 
-  /* Real-time length of the reactive defense window. 2x speed halves it. */
-  function defendWindowMs(speed) {
+  /* Wall-clock seconds the user has at a given speed. The attack runs on 1x breach time, so 2x halves it (1.25 s). */
+  function reactionWallMs(speed) {
     var s = Number(speed) > 0 ? Number(speed) : 1;
-    return Math.round(DEFEND_WINDOW_BASE_MS / s);
+    return Math.round(REACTION_FULL_MS / s);
   }
 
-  /* Convex curve: damage accrues slowly at first and faster the longer the attacker runs. Monotonic, 0 to 1. */
-  function escalationCurve(p) {
-    var x = Math.max(0, Math.min(1, Number(p) || 0));
-    return Math.pow(x, 1.5);
+  /* Breach time (ms) at which the attack has done all the damage it can: the earlier of 2.5 s and the target being reached. */
+  function reactionFullMs(crownMs) {
+    var c = Number(crownMs);
+    return c > 0 && c < REACTION_FULL_MS ? c : REACTION_FULL_MS;
   }
 
-  /* Records and cost reached after elapsedMs of an uncontained breach that needs totalMs to finish. */
-  function escalationAt(breach, elapsedMs, totalMs) {
-    var total = Number(totalMs) > 0 ? Number(totalMs) : 1;
-    return damageAt(breach, escalationCurve((Number(elapsedMs) || 0) / total));
+  /* Share of the scenario figures exposed after ms of uncontained attack. Linear, 0 to 1. */
+  function reactionShare(ms, fullMs) {
+    var f = Number(fullMs) > 0 ? Number(fullMs) : REACTION_FULL_MS, m = Number(ms) || 0;
+    return Math.max(0, Math.min(1, m / f));
   }
 
-  /* st: { paths: [{ blocked, reached }], elapsedMs, windowMs }. Reaching a crown jewel or an expired window finalizes the breach. */
-  function reactiveOutcome(st) {
-    var ps = (st && st.paths) || [], ms = Math.max(0, Number(st && st.elapsedMs) || 0), win = Number(st && st.windowMs) || 0;
-    if (ps.some(function (p) { return p.reached; })) return { status: 'breached', reason: 'crown', banner: BANNER_BREACHED, responseMs: null };
-    if (ps.length && ps.every(function (p) { return p.blocked; })) return { status: 'contained', reason: 'severed', banner: BANNER_CONTAINED, responseMs: ms };
-    if (win > 0 && ms >= win) return { status: 'breached', reason: 'expired', banner: BANNER_BREACHED, responseMs: null };
-    return { status: 'running', reason: '', banner: '', responseMs: null };
+  /* Result of clicking Defend Live clickMs into a running breach. Damage keeps accruing until containment finishes at endMs. */
+  function reactiveDefense(clickMs, fullMs, containMs) {
+    var f = Number(fullMs) > 0 ? Number(fullMs) : REACTION_FULL_MS, click = Math.max(0, Number(clickMs) || 0);
+    var cm = containMs === undefined ? CONTAIN_MS : Math.max(0, Number(containMs) || 0);
+    var share = click >= f ? 1 : reactionShare(click + cm, f);
+    return { full: share >= 1, share: share, clickMs: click, endMs: click + cm };
   }
 
-  /* Share of the armed attack paths that are still open (1 means unchallenged, 0 means fully blocked). */
-  function proactiveShare(total, open) {
-    var t = Number(total) || 0, o = Math.max(0, Number(open) || 0);
-    if (t <= 0) return o > 0 ? 1 : 0;
-    return Math.min(1, o / t);
-  }
-
-  function proactiveStatus(total, open) {
-    var share = proactiveShare(total, open), blocked = share === 0;
-    return { blocked: blocked, share: share, badge: blocked ? BANNER_PROACTIVE : 'Proactive Defense Armed: ' + open + ' attack path' + (open === 1 ? '' : 's') + ' still open' };
-  }
+  /* Armed Defend Live: where the attack is stopped on a path of pathLen hops. It enters, then is cut at the second hop. */
+  function interceptHop(pathLen) { return Math.max(0, Math.min(1, (Number(pathLen) || 1) - 1)); }
 
   var SFX_PLANS = {
     sonar: [{ type: 'sine', freq: 1320, endFreq: 1320, dur: 0.35, gain: 0.08, delay: 0 }, { type: 'sine', freq: 880, endFreq: 880, dur: 0.5, gain: 0.05, delay: 0.18 }],
@@ -1705,7 +1700,7 @@
     exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport,
     buildPhasePlan: buildPhasePlan, phaseAt: phaseAt, damageAt: damageAt, defendTimeline: defendTimeline, defendOutcome: defendOutcome, sfxPlan: sfxPlan,
-    BANNER_PROACTIVE: BANNER_PROACTIVE, PROACTIVE_PROMPT: PROACTIVE_PROMPT, defendWindowMs: defendWindowMs, escalationCurve: escalationCurve, escalationAt: escalationAt, reactiveOutcome: reactiveOutcome, proactiveShare: proactiveShare, proactiveStatus: proactiveStatus,
+    BANNER_BLOCKED: BANNER_BLOCKED, BADGE_ARMED: BADGE_ARMED, ARMED_PROMPT: ARMED_PROMPT, REACTION_FULL_MS: REACTION_FULL_MS, CONTAIN_MS: CONTAIN_MS, reactionWallMs: reactionWallMs, reactionFullMs: reactionFullMs, reactionShare: reactionShare, reactiveDefense: reactiveDefense, interceptHop: interceptHop,
     BANNER_CONTAINED: BANNER_CONTAINED, BANNER_DEFEND: BANNER_DEFEND, BANNER_BREACHED: BANNER_BREACHED, PHASE_NAMES: PHASE_NAMES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (typeof document === 'undefined') return;
@@ -1717,7 +1712,7 @@
   var state = { storyKey: null, initialPaths: 0, graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
     speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {}, pos: {}, fx: [], sfx: false };
   var sim = null;
-  var armed = null; /* proactive defense: { total } while armed */
+  var defendArmed = false; /* Defend Live clicked before a breach: the next Simulate Breach is blocked. Survives breach runs. */
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -2351,37 +2346,32 @@
     return out;
   }
 
-  function setSimUi(on, mode, defending) {
-    var b = $('simulate'), d = $('defend-live-btn');
-    b.textContent = on && mode === 'breach' ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
-    b.className = 'btn attack' + (on && mode === 'breach' ? ' running' : '');
+  function setSimUi() {
+    var b = $('simulate'), d = $('defend-live-btn'), run = !!sim && sim.mode === 'breach';
+    b.textContent = run ? '\u25A0 Stop Simulation' : '\u25B6 Simulate Breach';
+    b.className = 'btn attack' + (run ? ' running' : '');
     if (d) {
-      var proactive = on && mode === 'proactive', reactive = on && mode === 'breach' && !!defending;
-      d.textContent = proactive ? '\u25A0 Stop Defense' : reactive ? '\uD83D\uDEE1\uFE0F Defense Window Open' : '\uD83D\uDEE1\uFE0F Defend Live';
-      d.className = 'btn defend' + (proactive || reactive ? ' running' : '');
+      var reacting = run && !!sim.defense && !sim.defense.result;
+      d.textContent = reacting ? '\uD83D\uDEE1\uFE0F Containing...' : defendArmed ? '\u25A0 Stop Defense' : '\uD83D\uDEE1\uFE0F Defend Live';
+      d.className = 'btn defend' + (defendArmed || reacting ? ' running' : '');
     }
   }
 
-  /* Severing by click is live in Proactive Defense and while a Reactive Defense Window is open. */
-  function isDefending() { return !!sim && (sim.mode === 'proactive' || (!!sim.defense && !sim.defense.result)); }
+  /* 1-click severing of red edges and nodes is available while Defend Live is armed and no breach is running. */
+  function isDefending() { return defendArmed && (!sim || sim.mode === 'proactive'); }
 
-  /* Badge and banner for Proactive Defense. Hidden once a breach is running so it never claims a block it did not make. */
+  /* Badge shown while Defend Live is armed. */
   function updateProactive() {
-    if (!armed || !state.analysis || (sim && sim.mode !== 'proactive')) return;
-    var st = proactiveStatus(armed.total, state.analysis.paths.length);
-    setBadge(st.badge, st.blocked ? 'good' : 'armed');
-    if (sim && sim.mode === 'proactive') {
-      hudBanner(st.blocked ? BANNER_PROACTIVE : '', st.blocked ? 'good' : '');
-      if (st.blocked && !sim.announced) { sim.announced = true; logLine('info', '[defend] ' + BANNER_PROACTIVE); playSfx('win'); }
-    }
+    if (!defendArmed || !state.analysis || (sim && sim.mode !== 'proactive')) return;
+    setBadge(BADGE_ARMED, 'good');
   }
 
   function stopSim(clear) {
     if (sim && sim.raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sim.raf);
     var had = !!sim;
     sim = null;
-    if (clear) armed = null;
-    setSimUi(false);
+    if (clear) defendArmed = false;
+    setSimUi();
     hudShow(false);
     if (clear) state.compromised = {};
     if (had && state.graph) draw();
@@ -2389,39 +2379,27 @@
 
   function startLoop() {
     hudShow(true); hudReset();
-    $('hud').className = 'hud' + (sim.armed ? ' defend' : '');
-    setSimUi(true, sim.mode);
-    if (sim.armed) updateProactiveBadge();
+    $('hud').className = 'hud' + (sim.armedRun ? ' defend' : '');
+    setSimUi();
+    if (sim.armedRun) setBadge(BADGE_ARMED, 'good');
     draw();
     sim.raf = requestAnimationFrame(simStep);
   }
 
-  /* While a breach runs, the badge states how many armed paths remained open at launch. */
-  function updateProactiveBadge() {
-    if (!armed) return;
-    var st = proactiveStatus(armed.total, state.analysis.paths.length);
-    setBadge(st.blocked ? BANNER_PROACTIVE : st.badge, st.blocked ? 'good' : 'armed');
-  }
-
+  function activeBreach() { return currentBreach(); }
   function activeFull() { return damageAt(activeBreach(), 1); }
-
-  function activeBreach() {
-    var b = currentBreach();
-    if (!b || !sim || !(sim.share < 1)) return b;
-    return { records: (Number(b.records) || 0) * sim.share, costM: (Number(b.costM) || 0) * sim.share };
-  }
 
   function simulate() {
     if (sim) {
-      var wasProactive = sim.mode === 'proactive';
-      logLine('info', wasProactive ? '[sim] Simulate Breach launched against the armed defenses' : '[sim] stopped by operator');
+      var wasArmedIdle = sim.mode === 'proactive';
+      logLine('info', wasArmedIdle ? '[sim] Simulate Breach launched against Defend Live' : '[sim] stopped by operator');
       stopSim(false);
-      if (!wasProactive) return;
+      if (!wasArmedIdle) return;
     }
     var paths = simPaths();
     state.compromised = {};
     if (!paths.length) {
-      if (armed) { blockedBreach(); return; }
+      if (defendArmed) { blockedBreach(); return; }
       logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return;
     }
     var plan = buildPhasePlan(paths, state.graph, state.severed), hops = [];
@@ -2432,24 +2410,23 @@
       h.key = h.pathIndex + ':' + h.hop;
       hops.push(h);
     });
-    var share = armed ? proactiveShare(armed.total, state.analysis.paths.length) : 1;
-    logLine('info', '[sim] breach simulation started: ' + paths.length + ' path(s), speed ' + state.speed + 'x' + (armed ? ', proactive defense armed (' + Math.round(share * 100) + '% of attack paths still open)' : ''));
+    var crownMs = Math.min.apply(null, hops.filter(function (h) { return h.last; }).map(function (h) { return h.endMs; }));
+    logLine('info', '[sim] breach simulation started: ' + paths.length + ' path(s), speed ' + state.speed + 'x' + (defendArmed ? ', Defend Live armed: the attack will be intercepted' : ''));
+    /* defendArmed is read, never cleared: it stays armed for the next run. */
     sim = { mode: 'breach', plan: plan, paths: paths, hops: hops, t: 0, last: null, raf: null, started: {}, done: {}, phase: -1, shield: false, crown: false,
-      armed: !!armed, share: share, defense: null, blocked: {}, reached: {}, rawMs: 0 };
+      armedRun: defendArmed, crownMs: crownMs, fullMs: reactionFullMs(crownMs), defense: null, blocked: {}, reached: {}, rawMs: 0 };
     startLoop();
-    /* Armed defenses with paths still open: the breach runs as a live race with the countdown already open. */
-    if (armed && share > 0) openDefenseWindow();
   }
 
-  /* Simulate Breach after Proactive Defense severed every path: the attack is blocked before it starts. */
+  /* Simulate Breach while armed and every path was already severed by hand: nothing to run, the attack is blocked. */
   function blockedBreach() {
     hudShow(true); hudReset();
     $('hud').className = 'hud defend';
     hudPhase('Breach simulation: every attack path was severed in advance');
     hudDamage(damageAt(null, 0));
-    hudBanner(BANNER_CONTAINED, 'good');
-    updateProactiveBadge();
-    logLine('info', '[sim] ' + BANNER_PROACTIVE + '. 0 records exposed, $0 breach cost.');
+    hudBanner(BANNER_BLOCKED, 'good');
+    setBadge(BADGE_ARMED, 'good');
+    logLine('info', '[sim] ' + BANNER_BLOCKED + '. $0 breach cost.');
     playSfx('win');
     draw();
   }
@@ -2462,7 +2439,7 @@
     return true;
   }
 
-  /* In Defend Live a single click on a red edge or node severs it immediately. */
+  /* While armed, a single click on a red edge or node severs it immediately (optional extra hardening). */
   function defendClick(type, id) {
     var g = state.graph, a = state.analysis, any = false;
     var edges = g.edges.filter(function (e) { return type === 'edge' ? e.id === id : (e.from === id || e.to === id); })
@@ -2474,37 +2451,49 @@
   }
 
   function defend() {
-    if (sim && sim.mode === 'proactive') { logLine('info', '[defend] proactive defense disarmed'); armed = null; stopSim(false); return; }
-    if (sim && sim.mode === 'breach') { openDefenseWindow(); return; }
-    /* No breach is running: arm Proactive Defense (pre-breach hardening) */
+    if (sim && sim.mode === 'breach') {
+      if (sim.armedRun) logLine('info', '[defend] Defend Live is already intercepting this breach');
+      else reactToBreach();
+      return;
+    }
+    if (defendArmed) { /* armed and idle (or a finished armed run): second click disarms */
+      logLine('info', '[defend] Defend Live disarmed');
+      defendArmed = false; stopSim(false); return;
+    }
+    /* No breach is running: arm Defend Live. It stays armed through Simulate Breach until clicked again or reset. */
     state.severed = {}; state.sel = null;
     refresh(); fitGraph();
     var open = state.analysis.paths.length;
     state.compromised = {};
     if (!open) { logLine('bad', '[sim] no viable path from Internet to a crown jewel'); draw(); return; }
-    armed = { total: open };
-    sim = { mode: 'proactive', raf: null, armed: true, announced: false };
+    defendArmed = true;
+    sim = { mode: 'proactive', raf: null };
     hudShow(true); hudReset();
     $('hud').className = 'hud defend';
-    setSimUi(true, 'proactive');
-    hudPhase(PROACTIVE_PROMPT);
+    setSimUi();
+    hudPhase(ARMED_PROMPT);
     hudDamage(damageAt(null, 0));
     updateProactive();
-    logLine('info', '[defend] proactive defense armed, ' + open + ' open path(s). Sever choke points, then run Simulate Breach.');
+    logLine('info', '[defend] Defend Live armed. The next Simulate Breach will be blocked (0 records, $0). Click Defend Live again to disarm.');
     draw();
   }
 
-  /* Defend Live during an active breach: open a limited response window instead of restarting the attack. */
-  function openDefenseWindow() {
-    if (sim.defense) { logLine('info', '[defend] defense window already ' + (sim.defense.result ? 'closed' : 'open')); return; }
-    /* The window is measured in 1x milliseconds and advances at the current speed, so toggling 1x/2x mid-window resizes it. */
-    var win = defendWindowMs(state.speed);
-    sim.defense = { real: 0, wall: 0, windowMs: DEFEND_WINDOW_BASE_MS, result: null };
+  /* Defend Live during a running breach: the breach keeps running, damage is scaled by how late the click came. */
+  function reactToBreach() {
+    if (sim.defense) { logLine('info', '[defend] already responding to this breach'); return; }
+    var clickMs = sim.t, r = reactiveDefense(clickMs, sim.fullMs);
+    sim.defense = { share: r.share, full: r.full, endMs: r.endMs, clickMs: clickMs, wallMs: 0, result: null };
+    if (Object.keys(sim.reached).length) { sim.defense.full = true; sim.defense.share = 1; }
     $('hud').className = 'hud defend';
-    hudPhase(BANNER_DEFEND);
-    hudTimer((win / 1000).toFixed(1) + 's', false);
-    setSimUi(true, 'breach', true);
-    logLine('info', '[defend] defense window open for ' + (win / 1000).toFixed(1) + 's (' + state.speed + 'x). Records and cost climb until you sever the choke points.');
+    setSimUi();
+    var at = (clickMs / state.speed / 1000).toFixed(1);
+    if (sim.defense.full) {
+      hudTimer('Too late', false);
+      logLine('bad', '[defend] Defend Live clicked ' + at + 's into the breach (' + state.speed + 'x), after the attack reached its full impact. Full exposure.');
+    } else {
+      hudTimer('Containing', true);
+      logLine('info', '[defend] Defend Live clicked ' + at + 's into the breach (' + state.speed + 'x). Containing, locking in ' + Math.round(r.share * 100) + '% of the scenario figures.');
+    }
   }
 
   function drawPacket(live, geo, f, cls) {
@@ -2545,20 +2534,17 @@
       }
     }
     var def = sim.defense;
-    if (def && !def.result) {
-      def.real += sim.rawMs * state.speed; def.wall += sim.rawMs;
+    if (sim.armedRun) {
+      /* Armed Defend Live: every attack path is cut at its intercept hop, before any crown jewel can fall. */
       sim.paths.forEach(function (p, pi) {
         if (sim.blocked[pi]) return;
-        var cut = null;
-        p.forEach(function (e, k) {
-          var h = sim.hops.filter(function (x) { return x.key === pi + ':' + k; })[0];
-          if (!cut && h && state.severed[e.id] && sim.t < h.endMs) cut = e;
-        });
-        if (cut) {
+        var k = interceptHop(p.length), h = sim.hops.filter(function (x) { return x.key === pi + ':' + k; })[0];
+        if (h && sim.t >= h.startMs) {
           sim.blocked[pi] = true;
-          var m = edgeMid(cut.id);
+          var m = edgeMid(h.edgeId);
           addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14);
-          logLine('info', '[defend] attack deflected at ' + (state.graph.byId[cut.to] || { label: cut.to }).label);
+          logLine('info', '[defend] attack intercepted before ' + (state.graph.byId[h.to] || { label: h.to }).label);
+          playSfx('shield');
           dirty = true;
         }
       });
@@ -2582,34 +2568,38 @@
         dirty = true;
       }
     });
-    if (def && !def.result) {
-      var total = plan[plan.length - 1].endMs, dmg = escalationAt(activeBreach(), sim.t, total);
-      var out = reactiveOutcome({ paths: sim.paths.map(function (p, i) { return { blocked: !!sim.blocked[i], reached: !!sim.reached[i] }; }), elapsedMs: def.real, windowMs: def.windowMs });
-      if (out.status === 'running') {
-        hudDamage(dmg);
-        hudBar(1 - def.real / def.windowMs);
-        var left = Math.max(0, (def.windowMs - def.real) / state.speed / 1000).toFixed(1);
-        hudPhase(BANNER_DEFEND + ' (' + left + 's left)');
-        hudTimer(left + 's', false);
-      } else if (out.status === 'contained') {
-        def.result = out;
-        var secs = def.wall / 1000;
-        hudTimer('Contained', true);
-        hudDamage(dmg); hudBar(0);
-        hudBanner(out.banner + ' in ' + secs.toFixed(1) + 's', 'good');
-        hudPhase('Response time: ' + secs.toFixed(1) + 's. Damage locked in at ' + fmtInt(dmg.records) + ' records');
-        logLine('info', '[defend] ' + out.banner + ' Response time ' + secs.toFixed(1) + 's, locked at ' + fmtInt(dmg.records) + ' records / $' + dmg.costM.toFixed(2) + 'M');
-        playSfx('win');
-        sim.raf = null; sim = null; setSimUi(false); draw();
-        return;
-      } else {
-        def.result = out;
-        hudDamage(activeFull()); hudBar(0); hudTimer(out.reason === 'expired' ? 'Time up' : 'Breached', false);
-        hudBanner(out.banner, 'bad');
-        hudPhase(out.reason === 'expired' ? 'Defense window expired after ' + (def.wall / 1000).toFixed(1) + 's' : 'Crown jewel reached after ' + (def.wall / 1000).toFixed(1) + 's');
-        logLine('bad', '[defend] ' + out.banner + (out.reason === 'expired' ? ' (defense window expired)' : ''));
-        playSfx('lose');
+    if (sim.armedRun && sim.paths.every(function (p, i) { return sim.blocked[i]; })) {
+      hudDamage(damageAt(null, 0)); hudBar(0);
+      hudBanner(BANNER_BLOCKED, 'good');
+      hudPhase('Attack failed: Defend Live intercepted every path');
+      logLine('info', '[defend] ' + BANNER_BLOCKED + '. $0 breach cost.');
+      playSfx('win');
+      sim = null; setSimUi(); draw();
+      return;
+    }
+    if (def && !def.result && !def.full && sim.t >= def.endMs) {
+      /* Containment complete: every path still open is cut and the tally locks at the scaled share. */
+      sim.paths.forEach(function (p, pi) { if (!sim.blocked[pi]) { sim.blocked[pi] = true; var e = p[Math.min(p.length - 1, 1)], m = edgeMid(e.id); addFx('shield', m.x, m.y, '', 'flash'); addFx('lock', m.x, m.y - 14); } });
+      var dmg = damageAt(activeBreach(), def.share), secs = def.clickMs / state.speed / 1000;
+      def.result = 'contained';
+      hudTimer('Contained', true);
+      hudDamage(dmg); hudBar(0);
+      hudBanner(BANNER_CONTAINED + ' in ' + secs.toFixed(1) + 's', 'good');
+      hudPhase('Reaction time: ' + secs.toFixed(1) + 's. Damage locked in at ' + fmtInt(dmg.records) + ' records');
+      logLine('info', '[defend] ' + BANNER_CONTAINED + ' Reaction time ' + secs.toFixed(1) + 's, locked at ' + fmtInt(dmg.records) + ' records / $' + dmg.costM.toFixed(2) + 'M');
+      playSfx('win');
+      sim = null; setSimUi(); draw();
+      return;
+    }
+    if (!sim.armedRun) {
+      var rx = reactionShare(sim.t, sim.fullMs), uncontained = !def || def.full;
+      if (!def) {
+        var leftMs = Math.max(0, (sim.fullMs - sim.t) / state.speed);
+        hudTimer(leftMs > 0 ? (leftMs / 1000).toFixed(1) + 's' : 'Full impact', false);
+        hudBar(1 - rx);
       }
+      /* Ticker: climbs to the full figures by the 2.5 s mark, never behind the exfiltration phase. */
+      hudDamage(damageAt(activeBreach(), uncontained && pa.index === 3 ? Math.max(rx, pa.done ? 1 : pa.progress) : rx));
     }
     if (dirty) { draw(); live = $('fxlive'); }
     if (live) {
@@ -2628,13 +2618,13 @@
         });
       }
     }
-    if (pa.index === 3 && !def) hudDamage(damageAt(activeBreach(), pa.done ? 1 : pa.progress));
     if (pa.done) {
       var n = Object.keys(state.compromised).length;
       hudDamage(activeFull());
-      if (!(def && def.result)) hudBanner('Breach simulation complete: ' + n + ' node(s) compromised', 'bad');
+      hudBanner(def && def.full ? BANNER_BREACHED : 'Breach simulation complete: ' + n + ' node(s) compromised', 'bad');
+      if (def && def.full) { hudTimer('Breached', false); playSfx('lose'); }
       logLine('info', '[sim] simulation complete, ' + n + ' node(s) compromised');
-      sim = null; setSimUi(false); draw();
+      sim = null; setSimUi(); draw();
       return;
     }
     sim.raf = requestAnimationFrame(simStep);

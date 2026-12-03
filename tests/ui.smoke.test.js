@@ -449,198 +449,185 @@ function digits(el) { return Number(String(el.textContent).replace(/[^0-9.]/g, '
 function costOf(el) { return Number((/\$([\d.]+)M/.exec(el.textContent) || [0, 'NaN'])[1]); }
 function step(n) { for (var i = 0; i < n; i++) { var q = rafQ; rafQ = []; now += 250; q.forEach(function (f) { f(now); }); } }
 function severAllRed() { ids.severall.click(); }
-var PROACTIVE = 'Proactive Defense Armed \u2014 Attack Paths Blocked Before Breach';
+function hotEdge() { return ids.graph.children[0].children.filter(function (c) { return /haunted/.test(c.className); })[0]; }
+function recs() { return digits(ids['hud-records']); }
+function isArmed() { return /running/.test(ids['defend-live-btn'].className) && /Stop Defense/.test(ids['defend-live-btn'].textContent); }
+function reactAt(frames) { /* Simulate Breach, advance `frames` animation frames, click Defend Live, run to the end. Returns the final records. */
+  ids.simulate.click(); step(frames);
+  ids['defend-live-btn'].click();
+  runSim();
+  return recs();
+}
+var FULL_S3 = 296000;
 
-t('Proactive Defense: Defend Live before a breach arms with 0 records and $0, no attacker runs', function () {
+t('Armed mode: Defend Live before a breach arms with 0 records and $0, no attacker runs', function () {
   sel('s3rds');
   ids['defend-live-btn'].click();
-  assert.ok(/running/.test(ids['defend-live-btn'].className) && /Stop Defense/.test(ids['defend-live-btn'].textContent));
+  assert.ok(isArmed());
   assert.notStrictEqual(ids.hud.style.display, 'none');
   assert.ok(/ defend/.test(ids.hud.className));
-  assert.ok(/PROACTIVE DEFENSE ARMED/.test(ids['hud-phase'].textContent));
+  assert.ok(/DEFEND LIVE ARMED/.test(ids['hud-phase'].textContent));
   assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 0');
   assert.strictEqual(ids['hud-cost'].textContent, 'Estimated Breach Cost: $0.00M');
   assert.strictEqual(rafQ.length, 0, 'no animation loop, nothing attacks');
-  assert.ok(!/BREACH|COMPROMISED/.test(ids['hud-banner'].textContent));
-  assert.notStrictEqual(ids['hud-badge'].textContent, PROACTIVE, 'not blocked yet');
+  assert.strictEqual(ids['hud-badge'].textContent, api.BADGE_ARMED);
+  key('r');
+  assert.ok(!isArmed(), 'reset disarms');
+});
+
+t('Armed mode: Simulate Breach keeps Defend Live armed and the attack fails with 0 records and $0, not CROWN JEWEL COMPROMISED', function () {
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  ids.simulate.click();
+  assert.ok(rafQ.length > 0, 'the attack really runs and is intercepted along its path');
+  assert.ok(isArmed(), 'armed state is not cleared when the breach starts');
+  assert.ok(/running/.test(ids.simulate.className));
+  runSim();
+  assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BLOCKED);
+  assert.ok(!/COMPROMISED/.test(ids['hud-banner'].textContent + ids['console-body'].textContent.split('breach simulation started').pop()));
+  assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 0');
+  assert.strictEqual(ids['hud-cost'].textContent, 'Estimated Breach Cost: $0.00M');
+  assert.ok(/intercepted/.test(ids['console-body'].textContent));
+  assert.ok(!/running/.test(ids.simulate.className), 'run ended');
+  assert.ok(isArmed(), 'still armed after the run');
+  /* a second run is blocked too */
+  ids.simulate.click(); runSim();
+  assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BLOCKED);
+  assert.strictEqual(recs(), 0);
   key('r');
 });
 
-t('Proactive Defense: severing every path shows the armed badge, then Simulate Breach reports the attack blocked', function () {
+t('Armed mode: no crown jewel is ever compromised on any scenario with open paths', function () {
+  Object.keys(api.PRESETS).forEach(function (k) {
+    if (k === 'hardened') return;
+    sel(k);
+    ids['defend-live-btn'].click();
+    ids.simulate.click(); runSim();
+    assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BLOCKED, k);
+    assert.strictEqual(recs(), 0, k);
+    assert.strictEqual(costOf(ids['hud-cost']), 0, k);
+    key('r');
+  });
+  sel('s3rds');
+});
+
+t('Armed mode: severing every path by hand still reports the attack blocked without an animation', function () {
   sel('s3rds');
   ids['defend-live-btn'].click();
-  var hot = ids.graph.children[0].children.filter(function (c) { return /haunted/.test(c.className); })[0];
+  var hot = hotEdge();
   assert.ok(hot, 'red edge present');
   var open0 = ids.pathcount.textContent;
   hot.fire('click');
   assert.notStrictEqual(ids.pathcount.textContent, open0, 'edge click severed live');
   severAllRed();
   assert.strictEqual(ids.score.textContent, '0');
-  assert.strictEqual(ids['hud-badge'].textContent, PROACTIVE);
-  assert.ok(/good/.test(ids['hud-badge'].className));
-  assert.strictEqual(ids['hud-badge'].style.display, '');
-  assert.strictEqual(ids['hud-banner'].textContent, PROACTIVE);
-  assert.ok(/Proactive Defense Armed/.test(ids['console-body'].textContent));
-  ids.simulate.click();
-  assert.strictEqual(rafQ.length, 0, 'no breach animation is needed, attack is blocked');
-  assert.ok(/BREACH CONTAINED! Crown Jewels Saved/.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
-  assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 0');
-  assert.strictEqual(ids['hud-cost'].textContent, 'Estimated Breach Cost: $0.00M');
-  assert.strictEqual(ids['hud-badge'].textContent, PROACTIVE);
-  assert.ok(!/no viable path/.test(ids['console-body'].textContent.split('0 records exposed').pop()));
-  key('r');
-  assert.strictEqual(ids['hud-badge'].textContent, '', 'reset disarms');
-});
-
-t('Proactive Defense: a partial hardening still runs the breach but with reduced damage versus unchallenged', function () {
-  sel('s3rds');
-  ids.simulate.click(); runSim();
-  var full = digits(ids['hud-records']);
-  assert.ok(full > 0);
-  key('r');
-  ids['defend-live-btn'].click();
-  var hot = ids.graph.children[0].children.filter(function (c) { return /haunted/.test(c.className); })[0];
-  var before = ids.pathcount.textContent;
-  hot.fire('click');
-  if (/^0 /.test(ids.pathcount.textContent)) { key('r'); return; } /* single-path scenario: covered by the test above */
-  assert.notStrictEqual(ids.pathcount.textContent, before);
-  assert.ok(/still open/.test(ids['hud-badge'].textContent));
-  ids.simulate.click(); runSim();
-  assert.ok(digits(ids['hud-records']) < full, 'armed breach exposes fewer records');
-  key('r');
-});
-
-t('Reactive Defense Window: Defend Live mid-breach keeps the breach running, records and cost climb, severing locks the tally', function () {
-  sel('s3rds');
-  ids.simulate.click();
-  step(14);
-  ids['defend-live-btn'].click();
-  assert.ok(/running/.test(ids.simulate.className), 'breach not restarted or stopped');
-  assert.ok(/running/.test(ids['defend-live-btn'].className) && /Defense Window/.test(ids['defend-live-btn'].textContent));
-  assert.ok(/DEFEND LIVE: Click & Sever the Critical Choke Point before the attacker reaches the Crown Jewel!/.test(ids['hud-phase'].textContent));
-  assert.ok(/ defend/.test(ids.hud.className));
-  var samples = [];
-  for (var i = 0; i < 4; i++) { step(2); samples.push([digits(ids['hud-records']), costOf(ids['hud-cost'])]); }
-  for (var k = 1; k < samples.length; k++) {
-    assert.ok(samples[k][0] > samples[k - 1][0], 'records climb ' + JSON.stringify(samples));
-    assert.ok(samples[k][1] > samples[k - 1][1], 'cost climbs ' + JSON.stringify(samples));
-  }
-  assert.ok(samples[0][0] > 0);
-  severAllRed();
-  step(1);
-  var banner = ids['hud-banner'].textContent;
-  assert.ok(/^\uD83D\uDEE1\uFE0F BREACH CONTAINED! Crown Jewels Saved in \d+\.\ds$/.test(banner), banner);
-  var locked = [digits(ids['hud-records']), costOf(ids['hud-cost'])];
-  assert.ok(locked[0] >= samples[3][0] && locked[0] < 296000, 'partial tally locked ' + locked);
-  step(40);
-  assert.deepStrictEqual([digits(ids['hud-records']), costOf(ids['hud-cost'])], locked, 'no further escalation');
-  assert.ok(!/running/.test(ids.simulate.className) && !/running/.test(ids['defend-live-btn'].className));
-  key('r');
-});
-
-t('Reactive Defense Window: doing nothing finalizes the full exposure and cost', function () {
-  sel('s3rds');
-  ids.simulate.click();
-  step(14);
-  key('d');
-  var prev = -1;
-  for (var i = 0; i < 6; i++) { step(2); var r = digits(ids['hud-records']); assert.ok(r > prev); prev = r; }
-  runSim();
-  assert.strictEqual(ids['hud-banner'].textContent, '\uD83D\uDC80 CROWN JEWEL COMPROMISED!');
-  assert.ok(/Records Exposed: 296,000/.test(ids['hud-records'].textContent), ids['hud-records'].textContent);
-  assert.ok(/CROWN JEWEL COMPROMISED/.test(ids['console-body'].textContent));
-  key('r');
-  sel('hardened');
-  ids['defend-live-btn'].click();
-  assert.ok(ids['defend-live-btn'].className.indexOf('running') < 0);
-  sel('s3rds');
-});
-
-t('Reactive Defense Window: length scales with the 1x/2x speed control', function () {
-  sel('s3rds');
-  assert.strictEqual(api.defendWindowMs(1), 2 * api.defendWindowMs(2));
-  ids.simulate.click(); step(4);
-  var logs0 = ids['console-body'].textContent;
-  ids['defend-live-btn'].click();
-  assert.ok(/defense window open for 8\.0s \(1x\)/.test(ids['console-body'].textContent));
-  key('r');
-  ids.speed.click();
-  assert.strictEqual(ids.speed.textContent, '2x');
-  ids.simulate.click(); step(4);
-  ids['defend-live-btn'].click();
-  assert.ok(/defense window open for 4\.0s \(2x\)/.test(ids['console-body'].textContent));
-  key('r');
-  ids.speed.click();
-  assert.strictEqual(ids.speed.textContent, '1x');
-});
-
-function hotEdge() { return ids.graph.children[0].children.filter(function (c) { return /haunted/.test(c.className); })[0]; }
-
-t('Active Race: Defend Live then Simulate Breach opens a visible countdown, numbers climb, one edge click per path contains and freezes them', function () {
-  sel('s3rds');
-  ids['defend-live-btn'].click();
-  ids.simulate.click();
-  assert.ok(/running/.test(ids.simulate.className) && /Defense Window/.test(ids['defend-live-btn'].textContent));
-  assert.ok(/^\u23F1 \d+\.\ds$/.test(ids['hud-timer'].textContent), ids['hud-timer'].textContent);
-  assert.notStrictEqual(ids['hud-timer'].style.display, 'none');
-  step(6);
-  var t1 = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]), r1 = digits(ids['hud-records']), c1 = costOf(ids['hud-cost']);
-  step(2);
-  var t2 = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]);
-  assert.ok(t2 < t1, 'countdown decreases');
-  assert.ok(digits(ids['hud-records']) > r1 && costOf(ids['hud-cost']) > c1, 'records and cost escalate');
-  /* a real click on the graph: pointer down/up without movement must not swallow it */
-  ids.graph.fire('pointerdown', { pointerId: 1, clientX: 10, clientY: 10 });
-  ids.graph.fire('pointerup', { pointerId: 1, clientX: 10, clientY: 10 });
-  var guard = 0;
-  while (/running/.test(ids.simulate.className) && hotEdge() && guard++ < 10) { hotEdge().fire('click'); step(1); }
-  assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
-  assert.ok(/Contained/.test(ids['hud-timer'].textContent));
-  var locked = [digits(ids['hud-records']), costOf(ids['hud-cost'])];
-  assert.ok(locked[0] > 0 && locked[0] < 296000);
-  step(30);
-  assert.deepStrictEqual([digits(ids['hud-records']), costOf(ids['hud-cost'])], locked);
-  assert.ok(!/running/.test(ids.simulate.className));
-  key('r');
-});
-
-t('Active Race: doing nothing runs the timer out and shows a breach', function () {
-  sel('s3rds');
-  ids['defend-live-btn'].click();
-  ids.simulate.click();
-  step(100);
-  assert.ok(/CROWN JEWEL COMPROMISED|Time up|Breached/.test(ids['hud-banner'].textContent + ids['hud-timer'].textContent));
-  assert.ok(/Time up|Breached/.test(ids['hud-timer'].textContent), ids['hud-timer'].textContent);
-  runSim();
-  assert.ok(/Records Exposed: 296,000/.test(ids['hud-records'].textContent));
-  key('r');
-});
-
-t('Active Race: toggling 2x mid-window shortens the remaining countdown', function () {
-  sel('s3rds');
-  ids.simulate.click(); step(4);
-  ids['defend-live-btn'].click();
-  step(2);
-  var a = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]);
-  ids.speed.click();
-  step(2);
-  var b = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]);
-  assert.ok(a - b > 1.0, 'timer drains faster at 2x: ' + a + ' -> ' + b);
-  key('r');
-  ids.speed.click();
-  assert.strictEqual(ids.speed.textContent, '1x');
-});
-
-t('Pre-Breach Defense: armed run still respects edges severed before the breach', function () {
-  sel('s3rds');
-  ids['defend-live-btn'].click();
-  var n = 0;
-  while (hotEdge() && n++ < 20) hotEdge().fire('click');
-  assert.strictEqual(ids.score.textContent, '0');
   ids.simulate.click();
   assert.strictEqual(rafQ.length, 0);
-  assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent));
+  assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BLOCKED);
   assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 0');
+  assert.ok(isArmed());
+  key('r');
+});
+
+t('Armed mode: clicking Defend Live again disarms, and the next breach runs at full damage', function () {
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  ids['defend-live-btn'].click();
+  assert.ok(!/running/.test(ids['defend-live-btn'].className));
+  assert.strictEqual(ids['defend-live-btn'].textContent, '\uD83D\uDEE1\uFE0F Defend Live');
+  ids.simulate.click(); runSim();
+  assert.strictEqual(recs(), FULL_S3);
+  assert.ok(!/BLOCKED/.test(ids['hud-banner'].textContent));
+  key('r');
+});
+
+t('Reactive mode: Defend Live mid-breach does not restart or stop the breach, and containment scales with click time', function () {
+  sel('s3rds');
+  ids.simulate.click();
+  step(6);
+  var before = recs();
+  ids['defend-live-btn'].click();
+  assert.ok(/running/.test(ids.simulate.className), 'breach not restarted or stopped');
+  assert.ok(/Containing/.test(ids['defend-live-btn'].textContent));
+  assert.ok(/clicked 0\.\ds into the breach \(1x\)/.test(ids['console-body'].textContent));
+  assert.ok(recs() >= before, 'tally did not reset');
+  runSim();
+  assert.ok(/BREACH CONTAINED! Crown Jewels Saved in \d+\.\ds$/.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
+  assert.ok(recs() > 0 && recs() < FULL_S3, 'partial tally ' + recs());
+  assert.ok(!/running/.test(ids.simulate.className));
+  assert.ok(!isArmed(), 'reactive defense does not leave Defend Live armed');
+  key('r');
+});
+
+t('Reactive mode: clicking earlier exposes proportionally fewer records and cost', function () {
+  sel('s3rds');
+  var r1 = reactAt(3); key('r');
+  var c1 = costOf(ids['hud-cost']);
+  var r2 = reactAt(10);
+  var c2 = costOf(ids['hud-cost']);
+  var r3 = reactAt(18);
+  var c3 = costOf(ids['hud-cost']);
+  assert.ok(r1 > 0 && r1 < r2 && r2 < r3 && r3 < FULL_S3, [r1, r2, r3].join());
+  assert.ok(c1 < c2 && c2 < c3 && c3 < 4.45 + 1e-9, [c1, c2, c3].join());
+  /* proportional to the scenario figure: same share on another scenario scales with that scenario's records */
+  key('r'); sel('passrole');
+  var p1 = reactAt(10);
+  assert.ok(Math.abs(p1 / 106000000 - r2 / FULL_S3) < 0.02, 'same click time, same share of each scenario: ' + p1 / 106000000 + ' vs ' + r2 / FULL_S3);
+  assert.ok(costOf(ids['hud-cost']) > 20, 'scenario cost scales too');
+  key('r'); sel('s3rds');
+});
+
+t('Reactive mode: clicking at about 2.5 s or after the attack has progressed gives the full scenario records and cost', function () {
+  sel('s3rds');
+  var late = reactAt(30);
+  assert.strictEqual(late, FULL_S3);
+  assert.strictEqual(costOf(ids['hud-cost']), 4.45);
+  assert.strictEqual(ids['hud-banner'].textContent, api.BANNER_BREACHED);
+  assert.ok(/Too late|Breached/.test(ids['hud-timer'].textContent));
+  assert.ok(/crown jewel compromised/i.test(ids['console-body'].textContent));
+  key('r');
+  /* once the attack has reached the crown jewel a click changes nothing */
+  ids.simulate.click(); runSim(); 
+  ids['defend-live-btn'].click();
+  assert.ok(isArmed(), 'idle click after a finished breach arms, it does not react');
+  key('r');
+});
+
+t('Reactive mode: the ticker climbs with time and reaches the full figures by 2.5 s', function () {
+  sel('s3rds');
+  ids.simulate.click();
+  var prev = -1;
+  for (var i = 0; i < 27; i++) { step(1); var r = recs(); assert.ok(r >= prev); prev = r; }
+  assert.strictEqual(prev, FULL_S3, 'full by about 2.5 s of 1x time');
+  runSim();
+  key('r');
+});
+
+t('Reactive mode: the 2.5 s threshold is breach time, so 2x gives half the wall-clock time', function () {
+  assert.strictEqual(api.reactionWallMs(1), 2500);
+  assert.strictEqual(api.reactionWallMs(2), 1250);
+  sel('s3rds');
+  var oneX = reactAt(14);
+  key('r');
+  assert.ok(oneX < FULL_S3, 'about 1.3 s at 1x is partial');
+  ids.speed.click();
+  assert.strictEqual(ids.speed.textContent, '2x');
+  var twoX = reactAt(14);
+  assert.strictEqual(twoX, FULL_S3, 'the same number of frames at 2x is about 2.6 s of breach time: full');
+  assert.ok(/\(2x\)/.test(ids['console-body'].textContent));
+  key('r');
+  ids.speed.click();
+  assert.strictEqual(ids.speed.textContent, '1x');
+});
+
+t('Reactive mode: a repeated click does not restart or double count', function () {
+  sel('s3rds');
+  ids.simulate.click(); step(5);
+  ids['defend-live-btn'].click();
+  ids['defend-live-btn'].click();
+  assert.ok(/already responding/.test(ids['console-body'].textContent));
+  runSim();
+  assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent));
   key('r');
 });
 
@@ -750,7 +737,7 @@ t('Defend Live restores severed edges, fits the graph, and one click on a red ed
   ids.zin.click(); ids.zin.click();
   ids['defend-live-btn'].click();
   assert.notStrictEqual(ids.score.textContent, '0', 'severed edges restored');
-  assert.ok(/ defend/.test(ids.hud.className) && /PROACTIVE DEFENSE ARMED/.test(ids['hud-phase'].textContent));
+  assert.ok(/ defend/.test(ids.hud.className) && /DEFEND LIVE ARMED/.test(ids['hud-phase'].textContent));
   assert.ok(Math.abs(viewK() - framedK) < 1e-9, 'auto-fit');
   var vp = ids.graph.children[0];
   var hot = vp.children.filter(function (c) { return /haunted/.test(c.className); })[0];
