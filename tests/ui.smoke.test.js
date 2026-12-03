@@ -1102,6 +1102,47 @@ t('Inspector toggle keeps Defend Live armed and severed edges', function () {
   key('r');
 });
 
+t('Inspector toggles mid-breach keep the running simulation, and keep the Defend Live reaction after it was clicked', function () {
+  key('r');
+  sel('s3rds');
+  ids.simulate.click(); step(3);
+  assert.strictEqual(api.defenseState().isSimulating, true);
+  var started = api.defenseState().breachStartTime;
+  nodeEl('acme-backups').fire('click');
+  toggleBtn('encryption') && toggleBtn('encryption').click();
+  assert.strictEqual(api.defenseState().isSimulating, true, 'breach still running after a toggle');
+  assert.strictEqual(api.defenseState().breachStartTime, started, 'breach clock not restarted');
+  assert.ok(rafQ.length > 0, 'animation loop alive');
+  ids['defend-live-btn'].click();
+  var st = api.defenseState();
+  assert.ok(st.defendClickedAt !== null, 'defend click stamped');
+  var clicked = st.defendClickedAt;
+  toggleBtn('blockPublic').click();
+  st = api.defenseState();
+  assert.strictEqual(st.isSimulating, true, 'still running after the second toggle');
+  assert.strictEqual(st.defendClickedAt, clicked, 'defense state kept');
+  assert.ok(/Containing|Too late|Contained/.test(ids['hud-timer'].textContent + ids['defend-live-btn'].textContent + ids['hud-banner'].textContent), 'defense UI kept');
+  step(200);
+  assert.strictEqual(api.defenseState().isSimulating, false, 'run finishes normally');
+  key('r');
+});
+
+t('Untoggling closed ingress or least privilege with nothing applied by the inspector is a disabled no-op and injects nothing', function () {
+  key('r');
+  sel('hardened');
+  var d0 = ids.json.value, hit = false;
+  Object.keys(ids).length;
+  var g = JSON.parse(d0), cand = g.nodes.filter(function (n) { return n.sg; })[0];
+  if (cand) {
+    nodeEl(cand.id).fire('click');
+    var b = toggleBtn('closeIngress');
+    if (b) { hit = true; assert.strictEqual(b.disabled, true); b.click(); assert.strictEqual(ids.json.value, d0, 'JSON untouched'); }
+  }
+  assert.ok(!/"port": 22,\s*"cidr": "0\.0\.0\.0\/0"/.test(ids.json.value));
+  assert.ok(!/QuickWildcardAdmin/.test(ids.json.value));
+  key('r');
+});
+
 var asyncDone = (async function () {
   var made = 0, resumed = 0, osc = 0, order = [];
   function Ctx() {

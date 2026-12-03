@@ -1581,10 +1581,10 @@
     var live = function (n) { return !n.decoy; };
     if (key === 'storage') {
       nodes.forEach(function (n) {
-        if (on && live(n) && n.type === 's3' && !n.publicRead) { n.publicRead = true; n.chaosExposed = true; changed = true; }
+        if (on && live(n) && n.type === 's3' && !n.publicRead) { n.chaosExposed = n.publicRead === undefined ? 'unset' : true; n.publicRead = true; changed = true; }
         else if (on && live(n) && n.type === 'azure-blob' && n.publicAccess !== 'blob' && n.publicAccess !== 'container') { n.publicAccess = 'blob'; n.chaosExposed = true; changed = true; }
         else if (!on && n.chaosExposed) {
-          if (n.type === 's3') { if (!(n.chaosLeak && n.chaosLeak.length)) n.publicRead = false; } else n.publicAccess = 'none';
+          if (n.type === 's3') { if (!(n.chaosLeak && n.chaosLeak.length)) { if (n.chaosExposed === 'unset') delete n.publicRead; else n.publicRead = false; } } else n.publicAccess = 'none';
           delete n.chaosExposed; changed = true;
         }
       });
@@ -1623,7 +1623,7 @@
         if (bucket && victim) {
           bucket.contains = arr(bucket.contains).concat([victim.id]);
           bucket.chaosLeak = [victim.id];
-          if (!bucket.publicRead) { bucket.publicRead = true; bucket.chaosLeakPublic = true; }
+          if (!bucket.publicRead) { bucket.chaosLeakPublic = bucket.publicRead === undefined ? 'unset' : true; bucket.publicRead = true; }
           changed = true;
         }
       } else {
@@ -1631,7 +1631,7 @@
           if (!(n.chaosLeak && n.chaosLeak.length)) return;
           n.contains = arr(n.contains).filter(function (r) { return n.chaosLeak.indexOf(r) < 0; });
           if (!n.contains.length) delete n.contains;
-          if (n.chaosLeakPublic && !n.chaosExposed) n.publicRead = false;
+          if (n.chaosLeakPublic && !n.chaosExposed) { if (n.chaosLeakPublic === 'unset') delete n.publicRead; else n.publicRead = false; }
           delete n.chaosLeak; delete n.chaosLeakPublic; changed = true;
         });
       }
@@ -1704,8 +1704,10 @@
         g.closedIngress = arr(g.closedIngress).concat(g.ingress.filter(function (r) { return isOpenCidr(r.cidr); }));
         g.ingress = g.ingress.filter(function (r) { return !isOpenCidr(r.cidr); });
       } else {
+        /* Only rules the inspector itself closed come back; with nothing stashed there is nothing to revert. */
         var back = arr(g.closedIngress);
-        g.ingress = g.ingress.concat(back.length ? back : [{ port: 22, cidr: '0.0.0.0/0' }]);
+        if (!back.length) return { data: out, changed: false };
+        g.ingress = g.ingress.concat(back);
         delete g.closedIngress;
       }
       changed = true;
@@ -1717,7 +1719,8 @@
         entry.statements = arr(entry.statements).filter(function (s) { return !isBadStatement(s); });
       } else {
         var rest = arr(entry.removedStatements);
-        entry.statements = arr(entry.statements).concat(rest.length ? rest : [{ Sid: 'QuickWildcardAdmin', Effect: 'Allow', Action: '*', Resource: '*' }]);
+        if (!rest.length) return { data: out, changed: false };
+        entry.statements = arr(entry.statements).concat(rest);
         delete entry.removedStatements;
       }
       changed = true;
@@ -2888,6 +2891,7 @@
       var b = html('button', 'chaos-btn' + (tg.on ? ' secure' : ' on'), tg.label + ': ' + (tg.on ? 'ON' : 'OFF'), grid);
       b.setAttribute('aria-pressed', tg.on ? 'true' : 'false');
       b.setAttribute('data-toggle', tg.key);
+      if (!applyNodeToggle(state.data, n.id, tg.key, !tg.on).changed) { b.disabled = true; b.title = 'Nothing applied by the inspector to revert'; }
       b.addEventListener('click', function () { toggleNode(n.id, tg.key); });
     });
   }
@@ -2899,19 +2903,42 @@
     var cur = node && nodeToggles(node, d).filter(function (t) { return t.key === key; })[0];
     if (!cur) return;
     var r = applyNodeToggle(d, nodeId, key, !cur.on);
-    if (!r.changed) return;
+    if (!r.changed) { logLine('info', '[inspector] ' + cur.label + ' on ' + lbl(nodeId) + ' was not changed by the inspector, nothing to revert'); return; }
     var wasRunning = isDefending();
-    var keepArmed = defendArmed, keepSevered = state.severed || {};
-    $('json').value = JSON.stringify(r.data, null, 2);
-    if (!loadText()) return;
-    /* Keep the defender's progress: re-arm Defend Live and carry over severed edges that still exist. */
-    defendArmed = keepArmed;
-    Object.keys(keepSevered).forEach(function (id) { if (keepSevered[id] && state.graph.edges.some(function (e) { return e.id === id; })) state.severed[id] = keepSevered[id]; });
-    setSimUi();
-    if (defendArmed) setBadge(BADGE_ARMED, 'good');
+    if (sim) {
+      /* A breach or armed Defend Live window is live: swap in the new topology without stopping it. Defense state, severed edges,
+         compromised nodes and the effective breach clock are kept. Attack paths whose edges no longer exist are cut. */
+      var dd;
+      try { dd = JSON.parse(JSON.stringify(r.data)); } catch (e2) { return; }
+      var v = validate(dd);
+      if (v) { $('error').textContent = 'Schema error: ' + v; return; }
+      $('error').textContent = '';
+      $('json').value = JSON.stringify(r.data, null, 2);
+      state.graph = buildGraph(dd); state.data = dd;
+      var kept = {};
+      Object.keys(state.severed || {}).forEach(function (id) { if (state.severed[id] && state.graph.edges.some(function (e) { return e.id === id; })) kept[id] = true; });
+      state.severed = kept;
+      state.storyKey = PRESETS[state.presetKey] && JSON.stringify(dd) === JSON.stringify(PRESETS[state.presetKey].data) ? state.presetKey : null;
+      if (sim.mode === 'breach') {
+        sim.paths.forEach(function (p, pi) {
+          if (sim.blocked[pi] || sim.reached[pi]) return;
+          if (p.some(function (e, k) { return !state.graph.edges.some(function (x) { return x.id === e.id; }) && !sim.done[pi + ':' + k]; })) { sim.blocked[pi] = true; logLine('info', '[inspector] attack path ' + (pi + 1) + ' no longer exists after the change'); }
+        });
+      }
+    } else {
+      var keepArmed = defendArmed, keepSevered = state.severed || {};
+      $('json').value = JSON.stringify(r.data, null, 2);
+      if (!loadText()) return;
+      /* Keep the defender's progress: re-arm Defend Live and carry over severed edges that still exist. */
+      defendArmed = keepArmed;
+      Object.keys(keepSevered).forEach(function (id) { if (keepSevered[id] && state.graph.edges.some(function (e) { return e.id === id; })) state.severed[id] = keepSevered[id]; });
+      setSimUi();
+      if (defendArmed) setBadge(BADGE_ARMED, 'good');
+    }
     state.inspect = nodeId; state.sel = { type: 'node', id: nodeId };
     refresh();
-    logLine(cur.on ? 'bad' : 'info', '[inspector] ' + cur.label + ' ' + (cur.on ? 'disabled' : 'enabled') + ' on ' + lbl(nodeId) + ', ' + state.analysis.paths.length + ' open path(s), score ' + state.analysis.score + (wasRunning ? ' (running breach stopped, Defend Live and severed edges kept)' : ''));
+    syncPaused();
+    logLine(cur.on ? 'bad' : 'info', '[inspector] ' + cur.label + ' ' + (cur.on ? 'disabled' : 'enabled') + ' on ' + lbl(nodeId) + ', ' + state.analysis.paths.length + ' open path(s), score ' + state.analysis.score + (wasRunning ? ' (running breach, Defend Live and severed edges kept)' : ''));
   }
 
   /* ---------- clickable threat advisories ---------- */
