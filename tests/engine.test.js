@@ -440,6 +440,56 @@ test('sfxPlan maps events to tone parameters and ignores unknown events', functi
 });
 
 var failed = 0;
+test('defend window length halves at 2x speed and falls back to 1x', function () {
+  assert.strictEqual(E.defendWindowMs(1), 8000);
+  assert.strictEqual(E.defendWindowMs(2), 4000);
+  assert.strictEqual(E.defendWindowMs(0), 8000);
+  assert.strictEqual(E.defendWindowMs(undefined), 8000);
+});
+
+test('escalation curve is monotonic, bounded and convex, and scales the breach figures', function () {
+  var prev = -1;
+  for (var i = 0; i <= 20; i++) { var v = E.escalationCurve(i / 20); assert.ok(v >= prev); prev = v; }
+  assert.strictEqual(E.escalationCurve(-1), 0);
+  assert.strictEqual(E.escalationCurve(5), 1);
+  assert.ok(E.escalationCurve(0.5) < 0.5);
+  var b = { records: 296000, costM: 41.5 }, a = E.escalationAt(b, 2000, 10000), c = E.escalationAt(b, 6000, 10000), z = E.escalationAt(b, 99999, 10000);
+  assert.ok(c.records > a.records && c.costM > a.costM && a.records > 0);
+  assert.strictEqual(z.records, 296000);
+  assert.strictEqual(E.escalationAt(b, 0, 10000).records, 0);
+  assert.strictEqual(E.escalationAt(null, 500, 1000).records, 0);
+});
+
+test('reactiveOutcome locks in contained, or finalizes on crown jewel or expired window', function () {
+  var W = 8000;
+  assert.strictEqual(E.reactiveOutcome({ paths: [{ blocked: false, reached: false }], elapsedMs: 100, windowMs: W }).status, 'running');
+  var ok = E.reactiveOutcome({ paths: [{ blocked: true }, { blocked: true }], elapsedMs: 3100, windowMs: W });
+  assert.strictEqual(ok.status, 'contained'); assert.strictEqual(ok.responseMs, 3100); assert.strictEqual(ok.banner, E.BANNER_CONTAINED);
+  var half = E.reactiveOutcome({ paths: [{ blocked: true }, { blocked: false }], elapsedMs: 3100, windowMs: W });
+  assert.strictEqual(half.status, 'running');
+  var exp = E.reactiveOutcome({ paths: [{ blocked: true }, { blocked: false }], elapsedMs: 8000, windowMs: W });
+  assert.strictEqual(exp.status, 'breached'); assert.strictEqual(exp.reason, 'expired'); assert.strictEqual(exp.banner, E.BANNER_BREACHED);
+  var crown = E.reactiveOutcome({ paths: [{ blocked: false, reached: true }], elapsedMs: 10, windowMs: W });
+  assert.strictEqual(crown.reason, 'crown');
+  assert.strictEqual(E.reactiveOutcome({ paths: [{ blocked: true }], elapsedMs: 9000, windowMs: W }).status, 'contained', 'blocking beats a late timer');
+});
+
+test('proactive status reports blocked only when no armed path remains open', function () {
+  assert.strictEqual(E.BANNER_PROACTIVE, 'Proactive Defense Armed \u2014 Attack Paths Blocked Before Breach');
+  var s = E.proactiveStatus(4, 0);
+  assert.ok(s.blocked && s.share === 0 && s.badge === E.BANNER_PROACTIVE);
+  var p = E.proactiveStatus(4, 1);
+  assert.ok(!p.blocked && p.share === 0.25 && /1 attack path still open/.test(p.badge));
+  assert.strictEqual(E.proactiveShare(4, 9), 1);
+  assert.strictEqual(E.proactiveShare(0, 0), 0);
+});
+
+test('preset risk scores and Zero-Trust zero paths are unchanged by the defend modes', function () {
+  assert.strictEqual(load('s3rds').a.score, 82);
+  assert.strictEqual(load('passrole').a.score, 86);
+  assert.strictEqual(load('hardened').a.paths.length, 0);
+});
+
 tests.forEach(function (t) {
   try { t[1](); console.log('ok   ' + t[0]); }
   catch (err) { failed++; console.log('FAIL ' + t[0] + '\n  ' + (err && err.stack || err)); }

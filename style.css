@@ -235,3 +235,8 @@ kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 
 .d3-status{font-size:10px;font-weight:700;padding:2px 6px;border-radius:10px;border:1px solid var(--line);color:var(--muted);align-self:center}
 .d3-status.active{color:#04140c;background:var(--emerald);border-color:var(--emerald);box-shadow:0 0 8px var(--emerald)}
 .d3-status.pending{color:#ffb020;border-color:#ffb020}
+
+/* proactive defense badge */
+.hud-badge{display:inline-block;margin-bottom:5px;padding:3px 10px;border-radius:999px;font-weight:800;font-size:11px;letter-spacing:.03em;border:1px solid rgba(56,189,248,.7);color:#7dd3fc;background:rgba(56,189,248,.12)}
+.hud-badge.good{border-color:#2bff9e;color:#2bff9e;background:rgba(43,255,158,.12);box-shadow:0 0 12px rgba(43,255,158,.45)}
+.hud-badge.armed{border-color:#ffb020;color:#ffb020;background:rgba(255,176,32,.1)}
