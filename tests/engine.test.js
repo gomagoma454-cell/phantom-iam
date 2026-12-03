@@ -561,6 +561,14 @@ test('node toggles: IMDSv2 removes the instance credential edge, encryption flip
   assert.strictEqual(E.applyNodeToggle(d, 'nope', 'imdsv2', true).changed, false);
 });
 
+test('IMDSv2 toggle is offered only for EC2 nodes with an attached role', function () {
+  var d = JSON.parse(JSON.stringify(E.PRESETS.ssrf.data));
+  var web = d.nodes.filter(function (n) { return n.id === 'web'; })[0];
+  assert.ok(E.nodeToggles(web, d).some(function (t) { return t.key === 'imdsv2'; }));
+  var bare = { id: 'x', type: 'ec2', identity: 'some-identity' };
+  assert.ok(!E.nodeToggles(bare, d).some(function (t) { return t.key === 'imdsv2'; }));
+});
+
 test('countermeasures and advisories select matching exploitable edges only', function () {
   var q = load('passrole');
   var rev = E.countermeasureEdges(q.g, q.a, {}, 'revoke');

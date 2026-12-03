@@ -1679,7 +1679,7 @@
     if (node.type === 's3') out.push({ key: 'blockPublic', label: 'Block public access', on: !node.publicRead });
     if (node.type === 'azure-blob') out.push({ key: 'blockPublic', label: 'Block anonymous access', on: !(node.publicAccess === 'blob' || node.publicAccess === 'container') });
     if (node.type === 's3' || node.type === 'rds') out.push({ key: 'encryption', label: 'Encryption at rest', on: node.encrypted !== false });
-    if (node.type === 'ec2') out.push({ key: 'imdsv2', label: 'Require IMDSv2', on: imdsRequired(node) });
+    if (node.type === 'ec2' && node.role) out.push({ key: 'imdsv2', label: 'Require IMDSv2', on: imdsRequired(node) });
     if (sg && node.type !== 's3') out.push({ key: 'closeIngress', label: 'Close open ingress (0.0.0.0/0)', on: !arr(sg.ingress).some(function (r) { return isOpenCidr(r.cidr); }) });
     if (node.type === 'role') out.push({ key: 'leastPrivilege', label: 'Least-privilege policy', on: !arr(d && d.iamPolicies).some(function (p) { return p.role === node.id && arr(p.statements).some(isBadStatement); }) });
     return out;
@@ -2901,11 +2901,17 @@
     var r = applyNodeToggle(d, nodeId, key, !cur.on);
     if (!r.changed) return;
     var wasRunning = isDefending();
+    var keepArmed = defendArmed, keepSevered = state.severed || {};
     $('json').value = JSON.stringify(r.data, null, 2);
     if (!loadText()) return;
+    /* Keep the defender's progress: re-arm Defend Live and carry over severed edges that still exist. */
+    defendArmed = keepArmed;
+    Object.keys(keepSevered).forEach(function (id) { if (keepSevered[id] && state.graph.edges.some(function (e) { return e.id === id; })) state.severed[id] = keepSevered[id]; });
+    setSimUi();
+    if (defendArmed) setBadge(BADGE_ARMED, 'good');
     state.inspect = nodeId; state.sel = { type: 'node', id: nodeId };
     refresh();
-    logLine(cur.on ? 'bad' : 'info', '[inspector] ' + cur.label + ' ' + (cur.on ? 'disabled' : 'enabled') + ' on ' + lbl(nodeId) + ', ' + state.analysis.paths.length + ' open path(s), score ' + state.analysis.score + (wasRunning ? ' (simulation reset)' : ''));
+    logLine(cur.on ? 'bad' : 'info', '[inspector] ' + cur.label + ' ' + (cur.on ? 'disabled' : 'enabled') + ' on ' + lbl(nodeId) + ', ' + state.analysis.paths.length + ' open path(s), score ' + state.analysis.score + (wasRunning ? ' (running breach stopped, Defend Live and severed edges kept)' : ''));
   }
 
   /* ---------- clickable threat advisories ---------- */
@@ -3016,7 +3022,8 @@
     var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toUpperCase() : '';
     if (ev.key === 'Escape' && state.query) { state.query = ''; $('search').value = ''; draw(); return; }
     if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
-    if (tag === 'BUTTON' && (ev.key === ' ' || ev.key === 'Spacebar')) return; /* let the focused button handle Space */
+    var isSpace = ev.key === ' ' || ev.key === 'Spacebar';
+    if (isSpace && (tag === 'BUTTON' || (ev.target && typeof ev.target.getAttribute === 'function' && ev.target.getAttribute('role') === 'button'))) return; /* let the focused button or role=button item (advisory) handle Space */
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
     if (k === ' ' || k === 'Spacebar') { if (ev.preventDefault) ev.preventDefault(); simulate(); }

@@ -1085,6 +1085,23 @@ t('Reaction scaling still holds: early click is low, late click near full, at 1x
   key('r');
 });
 
+t('Space on a focused advisory does not start a breach', function () {
+  key('r');
+  key(' ', { tagName: 'LI', getAttribute: function (a) { return a === 'role' ? 'button' : null; } });
+  assert.strictEqual(api.defenseState().isSimulating, false);
+});
+
+t('Inspector toggle keeps Defend Live armed and severed edges', function () {
+  key('r');
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  assert.strictEqual(api.defenseState().defendArmed, true);
+  nodeEl('acme-backups').fire('click');
+  toggleBtn('blockPublic').click();
+  assert.strictEqual(api.defenseState().defendArmed, true, 'still armed');
+  key('r');
+});
+
 var asyncDone = (async function () {
   var made = 0, resumed = 0, osc = 0, order = [];
   function Ctx() {
