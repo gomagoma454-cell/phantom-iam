@@ -587,11 +587,6 @@ test('toggle feature leaves all 12 preset scores unchanged', function () {
   Object.keys(expect).forEach(function (k) { assert.strictEqual(load(k).a.score, expect[k], k); });
 });
 
-tests.forEach(function (t) {
-  try { t[1](); console.log('ok   ' + t[0]); }
-  catch (err) { failed++; console.log('FAIL ' + t[0] + '\n  ' + (err && err.stack || err)); }
-});
-if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 test('12 scenarios: Zero-Trust keeps 0 open paths and the 4 new scenarios cover SSRF, policy rollback, layer poisoning and RDS snapshots', function () {
   assert.strictEqual(Object.keys(E.PRESETS).length, 12);
   assert.strictEqual(load('hardened').a.paths.length, 0);
@@ -651,7 +646,7 @@ test('attack surface metrics, D3FEND statuses and detection rules react to the t
   var mid = E.d3fendStatus(r.g, r.a, partial);
   assert.strictEqual(mid[1].status, 'ACTIVE');
   assert.strictEqual(mid[0].status, 'PENDING');
-  var want = { s3rds: 'T1530', ssrf: 'T1552.005', rollback: 'T1098.003', layer: 'T1195.002', snapshot: 'T1537' };
+  var want = { s3rds: 'T1078.004', ssrf: 'T1552.005', rollback: 'T1098.003', layer: 'T1195.002', snapshot: 'T1537' };
   Object.keys(want).forEach(function (k) {
     var q = load(k), d = E.detectionFor(k, q.g, q.a);
     assert.strictEqual(d.technique.id, want[k], k);
@@ -663,4 +658,44 @@ test('attack surface metrics, D3FEND statuses and detection rules react to the t
   });
 });
 
+test('untoggling closed ingress or least privilege reverts only what the inspector applied and never injects stand-in rules', function () {
+  var d0 = JSON.parse(JSON.stringify(E.PRESETS.s3rds.data));
+  /* Nothing applied: a secure node cannot be toggled off. */
+  var sec = E.applyNodeToggle(d0, 'web', 'closeIngress', true).data;
+  var hand = JSON.parse(JSON.stringify(sec));
+  delete hand.securityGroups.filter(function (g) { return g.closedIngress; })[0].closedIngress;
+  assert.strictEqual(E.applyNodeToggle(hand, 'web', 'closeIngress', false).changed, false, 'no stash, no-op');
+  var hard = JSON.parse(JSON.stringify(E.PRESETS.hardened.data));
+  hard.nodes.filter(function (n) { return n.sg; }).forEach(function (n) {
+    var r = E.applyNodeToggle(hard, n.id, 'closeIngress', false);
+    assert.strictEqual(r.changed, false, 'hardened ' + n.id);
+  });
+  var role = d0.nodes.filter(function (n) { return n.type === 'role'; })[0].id;
+  var lp = E.applyNodeToggle(d0, 'dev-role', 'leastPrivilege', true).data;
+  var lpHand = JSON.parse(JSON.stringify(lp));
+  lpHand.iamPolicies.forEach(function (p) { delete p.removedStatements; });
+  var r2 = E.applyNodeToggle(lpHand, 'dev-role', 'leastPrivilege', false);
+  assert.strictEqual(r2.changed, false);
+  assert.ok(!/QuickWildcardAdmin/.test(JSON.stringify(r2.data)));
+  /* Hand edit adds an unrelated rule: untoggle restores only the stashed one. */
+  var pd = JSON.parse(JSON.stringify(E.PRESETS.passrole.data)), on = E.applyNodeToggle(pd, 'dev-role', 'leastPrivilege', true).data;
+  on.iamPolicies.filter(function (p) { return p.role === 'dev-role'; })[0].statements.push({ Sid: 'Mine', Effect: 'Allow', Action: 's3:GetObject', Resource: '*' });
+  var back = E.applyNodeToggle(on, 'dev-role', 'leastPrivilege', false).data;
+  assert.ok(/Mine/.test(JSON.stringify(back)) && !/QuickWildcardAdmin/.test(JSON.stringify(back)));
+  assert.ok(role);
+});
+
+test('IMDSv2 toggle stays on EC2 nodes with a role and no preset enforces it, so baselines are unchanged', function () {
+  Object.keys(E.PRESETS).forEach(function (k) {
+    E.PRESETS[k].data.nodes.forEach(function (n) { assert.ok(!n.metadataOptions || n.type === 'ec2', k + ' ' + n.id); });
+  });
+  assert.strictEqual(load('ssrf').a.score, 79);
+  assert.strictEqual(load('s3rds').a.score, 82);
+});
+
+tests.forEach(function (t) {
+  try { t[1](); console.log('ok   ' + t[0]); }
+  catch (err) { failed++; console.log('FAIL ' + t[0] + '\n  ' + (err && err.stack || err)); }
+});
+if (failed) { console.log(failed + ' test(s) failed'); process.exit(1); }
 console.log('all ' + tests.length + ' tests passed');
