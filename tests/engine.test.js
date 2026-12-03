@@ -524,6 +524,69 @@ test('preset risk scores and Zero-Trust zero paths are unchanged by the defend m
   assert.strictEqual(load('hardened').a.paths.length, 0);
 });
 
+test('node toggles: secure on/off round trip restores the original data and path counts', function () {
+  var cases = [['s3rds', 'backups', 'blockPublic'], ['s3rds', 'web', 'imdsv2'], ['s3rds', 'web', 'closeIngress'], ['passrole', 'dev-role', 'leastPrivilege'], ['azure', 'blob', 'blockPublic'], ['snapshot', 'snap-prod', 'closeIngress']];
+  cases.forEach(function (c) {
+    var d0 = JSON.parse(JSON.stringify(E.PRESETS[c[0]].data)), base = E.analyze(E.buildGraph(d0), {});
+    var on = E.applyNodeToggle(d0, c[1], c[2], true);
+    assert.ok(on.changed, c.join());
+    var a1 = E.analyze(E.buildGraph(on.data), {});
+    assert.ok(a1.paths.length < base.paths.length && a1.score < base.score, c.join() + ' paths ' + base.paths.length + '->' + a1.paths.length);
+    assert.strictEqual(E.applyNodeToggle(on.data, c[1], c[2], true).changed, false, 'idempotent');
+    var off = E.applyNodeToggle(on.data, c[1], c[2], false);
+    assert.ok(off.changed);
+    var a2 = E.analyze(E.buildGraph(off.data), {});
+    assert.strictEqual(a2.paths.length, base.paths.length, c.join() + ' restored');
+    assert.strictEqual(a2.score, base.score);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(d0)), E.PRESETS[c[0]].data, 'input not mutated');
+  });
+});
+
+test('node toggles: IMDSv2 removes the instance credential edge, encryption flips the metric, field names are the ones the engine reads', function () {
+  var d = JSON.parse(JSON.stringify(E.PRESETS.ssrf.data));
+  var web = d.nodes.filter(function (n) { return n.id === 'web'; })[0];
+  assert.deepStrictEqual(E.nodeToggles(web, d).map(function (t) { return t.key + ':' + t.on; }), ['imdsv2:false', 'closeIngress:false']);
+  var r = E.applyNodeToggle(d, 'web', 'imdsv2', true).data;
+  assert.strictEqual(r.nodes.filter(function (n) { return n.id === 'web'; })[0].metadataOptions.httpTokens, 'required');
+  assert.ok(!E.buildGraph(r).edges.some(function (e) { return e.id === 'web>ec2-role:assume'; }));
+  var enc = E.applyNodeToggle(d, 'pii', 'encryption', true).data;
+  assert.strictEqual(enc.nodes.filter(function (n) { return n.id === 'pii'; })[0].encrypted, true);
+  var g = E.buildGraph(enc);
+  assert.strictEqual(E.attackSurface(enc, g, E.analyze(g, {}), {}).unencrypted, E.attackSurface(d, E.buildGraph(d), E.analyze(E.buildGraph(d), {}), {}).unencrypted - 1);
+  var pub = E.applyNodeToggle(E.PRESETS.s3rds.data, 'backups', 'blockPublic', true).data;
+  assert.strictEqual(pub.nodes.filter(function (n) { return n.id === 'backups'; })[0].publicRead, false);
+  var az = E.applyNodeToggle(E.PRESETS.azure.data, 'blob', 'blockPublic', true).data;
+  assert.strictEqual(az.nodes.filter(function (n) { return n.id === 'blob'; })[0].publicAccess, 'None');
+  assert.deepStrictEqual(E.nodeToggles({ id: 'x', type: 'kms' }, d), []);
+  assert.strictEqual(E.applyNodeToggle(d, 'nope', 'imdsv2', true).changed, false);
+});
+
+test('IMDSv2 toggle is offered only for EC2 nodes with an attached role', function () {
+  var d = JSON.parse(JSON.stringify(E.PRESETS.ssrf.data));
+  var web = d.nodes.filter(function (n) { return n.id === 'web'; })[0];
+  assert.ok(E.nodeToggles(web, d).some(function (t) { return t.key === 'imdsv2'; }));
+  var bare = { id: 'x', type: 'ec2', identity: 'some-identity' };
+  assert.ok(!E.nodeToggles(bare, d).some(function (t) { return t.key === 'imdsv2'; }));
+});
+
+test('countermeasures and advisories select matching exploitable edges only', function () {
+  var q = load('passrole');
+  var rev = E.countermeasureEdges(q.g, q.a, {}, 'revoke');
+  assert.ok(rev.length && rev.every(function (e) { return E.COUNTERMEASURES.revoke.kinds.indexOf(e.kind) >= 0 && q.a.hot[e.id]; }));
+  var sev = {}; rev.forEach(function (e) { sev[e.id] = true; });
+  assert.strictEqual(E.countermeasureEdges(q.g, q.a, sev, 'revoke').length, 0);
+  assert.ok(E.countermeasureEdges(q.g, q.a, {}, 'isolate', 'bastion').every(function (e) { return e.from === 'bastion' || e.to === 'bastion'; }));
+  var s = load('s3rds'), adv = E.advisoryTargets(s.g, s.a, 'storage');
+  assert.ok(adv.count > 0 && adv.nodes.backups && !adv.nodes.internet);
+  assert.strictEqual(E.advisoryTargets(load('hardened').g, load('hardened').a, 'storage').count, 0);
+  Object.keys(E.ADVISORIES).forEach(function (k) { assert.ok(E.PRESETS[E.ADVISORIES[k].preset], k); assert.ok(E.advisoryTargets(load(E.ADVISORIES[k].preset).g, load(E.ADVISORIES[k].preset).a, k).count > 0, k + ' matches its preset'); });
+});
+
+test('toggle feature leaves all 12 preset scores unchanged', function () {
+  var expect = { s3rds: 82, passrole: 86, hardened: 0, azure: 86, eks: 82, cicd: 85, confused: 84, ransom: 88, ssrf: 79, rollback: 87, layer: 86, snapshot: 83 };
+  Object.keys(expect).forEach(function (k) { assert.strictEqual(load(k).a.score, expect[k], k); });
+});
+
 tests.forEach(function (t) {
   try { t[1](); console.log('ok   ' + t[0]); }
   catch (err) { failed++; console.log('FAIL ' + t[0] + '\n  ' + (err && err.stack || err)); }

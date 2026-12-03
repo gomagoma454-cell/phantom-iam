@@ -570,6 +570,9 @@
     return null;
   }
 
+  /* IMDSv2 enforced (session tokens required): metadata credential theft no longer yields the instance role. */
+  function imdsRequired(n) { return !!(n && n.metadataOptions && n.metadataOptions.httpTokens === 'required'); }
+
   /* ---------- graph derivation ---------- */
   function buildGraph(d) {
     var nodes = [{ id: 'internet', type: 'internet', label: 'Internet Entry' }].concat(d.nodes.map(function (n) {
@@ -602,7 +605,7 @@
       });
       if (n.type === 'azure-blob' && (n.publicAccess === 'blob' || n.publicAccess === 'container')) add('internet', n.id, 'public-blob', 'anonymous blob read', 16);
       // Workload -> role credentials
-      if (n.role && byId[n.role]) add(n.id, n.role, 'assume', 'instance creds', 10);
+      if (n.role && byId[n.role] && !imdsRequired(n)) add(n.id, n.role, 'assume', 'instance creds', 10);
       if (n.identity && byId[n.identity]) add(n.id, n.identity, 'assume', 'managed identity token', 10);
       if (n.serviceAccount && byId[n.serviceAccount]) add(n.id, n.serviceAccount, 'irsa', 'IRSA token', 12);
       // Credentials stored in objects
@@ -1660,6 +1663,108 @@
     return { ports: ports, overPrivileged: overPriv, unencrypted: unenc, blastPct: Math.round(100 * Object.keys(reached).length / denom) };
   }
 
+  /* ---------- node inspector quick toggles (pure) ---------- */
+  function isBadStatement(s) {
+    if (!s || s.Effect !== 'Allow') return false;
+    var acts = arr(s.Action), wildRes = arr(s.Resource).indexOf('*') >= 0;
+    return acts.some(function (a) { return a === '*' || /:\*$/.test(a); }) || (wildRes && acts.some(function (a) { return PRIV_ESC_ACTIONS.indexOf(a) >= 0; }));
+  }
+
+  function nodeSg(d, n) { return arr(d && d.securityGroups).filter(function (g) { return g.id === n.sg; })[0] || null; }
+
+  /* Each toggle reports `on` = the secure control is enabled. */
+  function nodeToggles(node, d) {
+    if (!node) return [];
+    var out = [], sg = nodeSg(d, node);
+    if (node.type === 's3') out.push({ key: 'blockPublic', label: 'Block public access', on: !node.publicRead });
+    if (node.type === 'azure-blob') out.push({ key: 'blockPublic', label: 'Block anonymous access', on: !(node.publicAccess === 'blob' || node.publicAccess === 'container') });
+    if (node.type === 's3' || node.type === 'rds') out.push({ key: 'encryption', label: 'Encryption at rest', on: node.encrypted !== false });
+    if (node.type === 'ec2' && node.role) out.push({ key: 'imdsv2', label: 'Require IMDSv2', on: imdsRequired(node) });
+    if (sg && node.type !== 's3') out.push({ key: 'closeIngress', label: 'Close open ingress (0.0.0.0/0)', on: !arr(sg.ingress).some(function (r) { return isOpenCidr(r.cidr); }) });
+    if (node.type === 'role') out.push({ key: 'leastPrivilege', label: 'Least-privilege policy', on: !arr(d && d.iamPolicies).some(function (p) { return p.role === node.id && arr(p.statements).some(isBadStatement); }) });
+    return out;
+  }
+
+  /* Returns { data, changed }. secure=true enables the control, false removes it. Reversible: removed rules and statements are stashed. */
+  function applyNodeToggle(d, nodeId, key, secure) {
+    var out = cloneData(d), n = arr(out.nodes).filter(function (x) { return x.id === nodeId; })[0], changed = false;
+    if (!n) return { data: out, changed: false };
+    var cur = nodeToggles(n, out).filter(function (t) { return t.key === key; })[0];
+    if (!cur || cur.on === !!secure) return { data: out, changed: false };
+    if (key === 'blockPublic') {
+      if (n.type === 's3') n.publicRead = !secure; else n.publicAccess = secure ? 'None' : 'blob';
+      delete n.chaosExposed; changed = true;
+    } else if (key === 'encryption') { n.encrypted = !!secure; changed = true; }
+    else if (key === 'imdsv2') {
+      n.metadataOptions = { httpTokens: secure ? 'required' : 'optional', httpEndpoint: 'enabled' }; changed = true;
+    } else if (key === 'closeIngress') {
+      var g = nodeSg(out, n);
+      g.ingress = arr(g.ingress);
+      if (secure) {
+        g.closedIngress = arr(g.closedIngress).concat(g.ingress.filter(function (r) { return isOpenCidr(r.cidr); }));
+        g.ingress = g.ingress.filter(function (r) { return !isOpenCidr(r.cidr); });
+      } else {
+        var back = arr(g.closedIngress);
+        g.ingress = g.ingress.concat(back.length ? back : [{ port: 22, cidr: '0.0.0.0/0' }]);
+        delete g.closedIngress;
+      }
+      changed = true;
+    } else if (key === 'leastPrivilege') {
+      out.iamPolicies = arr(out.iamPolicies);
+      var entry = out.iamPolicies.filter(function (p) { return p.role === n.id; })[0];
+      if (secure) {
+        entry.removedStatements = arr(entry.removedStatements).concat(arr(entry.statements).filter(isBadStatement));
+        entry.statements = arr(entry.statements).filter(function (s) { return !isBadStatement(s); });
+      } else {
+        var rest = arr(entry.removedStatements);
+        entry.statements = arr(entry.statements).concat(rest.length ? rest : [{ Sid: 'QuickWildcardAdmin', Effect: 'Allow', Action: '*', Resource: '*' }]);
+        delete entry.removedStatements;
+      }
+      changed = true;
+    }
+    return { data: out, changed: changed };
+  }
+
+  /* ---------- clickable threat advisories (pure) ---------- */
+  var ADVISORIES = {
+    imds: { title: 'Enforce IMDSv2', edgeKinds: ['assume'], preset: 'ssrf' },
+    storage: { title: 'Block public storage', edgeKinds: ['public-s3', 'public-blob'], preset: 's3rds' },
+    cicd: { title: 'Short-lived CI/CD secrets', edgeKinds: ['leaked-creds'], preset: 'cicd' },
+    passrole: { title: 'Review PassRole and wildcard admin', edgeKinds: ['passrole', 'attach-policy'], preset: 'passrole' },
+    snapshot: { title: 'Keep snapshots private', edgeKinds: ['iam-data'], preset: 'snapshot' }
+  };
+
+  /* Exploitable edges of the advisory's kinds, with the nodes at their ends (choke points among them show their badge on the graph). */
+  function advisoryTargets(graph, analysis, key) {
+    var adv = ADVISORIES[key], nodes = {}, edges = {};
+    if (!adv) return { nodes: nodes, edges: edges, count: 0 };
+    graph.edges.forEach(function (e) {
+      if (!analysis.vuln[e.id] || adv.edgeKinds.indexOf(e.kind) < 0) return;
+      edges[e.id] = true; nodes[e.from] = true; nodes[e.to] = true;
+    });
+    delete nodes.internet;
+    return { nodes: nodes, edges: edges, count: Object.keys(edges).length };
+  }
+
+  /* Countermeasure classes: edge kinds severed by each one-click action. */
+  var COUNTERMEASURES = {
+    isolate: { label: 'Isolate Node/SG', kinds: ['open-sg', 'network'], text: 'isolated node and security group exposure' },
+    revoke: { label: 'Revoke Role Access', kinds: ['assume', 'assume-role', 'passrole', 'attach-policy', 'irsa', 'rbac'], text: 'revoked role access' },
+    blockStorage: { label: 'Block Public Storage', kinds: ['public-s3', 'public-blob', 'leaked-creds'], text: 'blocked public storage' }
+  };
+
+  /* Currently exploitable, unsevered edges a countermeasure would cut. `focus` (a node id) limits isolate and revoke to edges touching that node when any exist. */
+  function countermeasureEdges(graph, analysis, severed, key, focus) {
+    var cm = COUNTERMEASURES[key];
+    if (!cm) return [];
+    var all = graph.edges.filter(function (e) { return analysis.hot[e.id] && !severed[e.id] && cm.kinds.indexOf(e.kind) >= 0; });
+    if (focus && key !== 'blockStorage') {
+      var near = all.filter(function (e) { return e.from === focus || e.to === focus; });
+      if (near.length) return near;
+    }
+    return all;
+  }
+
   var D3_CONTROLS = [
     { id: 'D3-IAMH', name: 'Identity & Access Hardening', desc: 'Remove escalation, role assumption and leaked credential edges.', kinds: ['assume', 'assume-role', 'passrole', 'attach-policy', 'irsa', 'rbac', 'leaked-creds'] },
     { id: 'D3-NSEG', name: 'Network Segmentation', desc: 'Close open perimeters and broad internal paths.', kinds: ['open-sg', 'network'] },
@@ -1721,7 +1826,7 @@
     return { technique: tech, title: spec.title, query: '# MITRE ATT&CK ' + tech.id + ' ' + tech.name + '\n# CloudWatch Logs Insights: ' + spec.title + '\n' + spec.q };
   }
 
-  var api = { chaosActive: chaosActive, applyChaos: applyChaos, attackSurface: attackSurface, d3fendStatus: d3fendStatus, detectionFor: detectionFor, D3_CONTROLS: D3_CONTROLS, CHAOS_KEYS: CHAOS_KEYS, PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
+  var api = { nodeToggles: nodeToggles, applyNodeToggle: applyNodeToggle, ADVISORIES: ADVISORIES, advisoryTargets: advisoryTargets, COUNTERMEASURES: COUNTERMEASURES, countermeasureEdges: countermeasureEdges, imdsRequired: imdsRequired, chaosActive: chaosActive, applyChaos: applyChaos, attackSurface: attackSurface, d3fendStatus: d3fendStatus, detectionFor: detectionFor, D3_CONTROLS: D3_CONTROLS, CHAOS_KEYS: CHAOS_KEYS, PRESETS: PRESETS, CASE_STUDIES: CASE_STUDIES, STORIES: STORIES, EDGE_STORY: EDGE_STORY, NODE_STORY: NODE_STORY, validate: validate, buildGraph: buildGraph, analyze: analyze, findPaths: findPaths, fixFor: fixFor, nodeFix: nodeFix, layout: layout, TYPE_LABEL: TYPE_LABEL,
     ZONES: ZONES, ZONE_ORDER: ZONE_ORDER, TYPE_ICON: TYPE_ICON, zoneOf: zoneOf, zoneLanes: zoneLanes, graphBounds: graphBounds, fitView: fitView, downstreamCount: downstreamCount,
     exploitDifficulty: exploitDifficulty, nodeInspector: nodeInspector, decoyNodes: decoyNodes, chokePoints: chokePoints, describePath: describePath, MITRE: MITRE, mitreFor: mitreFor, mapCompliance: mapCompliance, remediation: remediation,
     simulationEvents: simulationEvents, buildAuditFindings: buildAuditFindings, buildExecutiveReport: buildExecutiveReport,
@@ -1736,7 +1841,7 @@
   var NS = 'http://www.w3.org/2000/svg';
   var VW = 1000, VH = 560;
   var state = { storyKey: null, initialPaths: 0, graph: null, severed: {}, sel: null, analysis: null, presetKey: 's3rds', initialScore: 0, tab: 'json',
-    speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {}, pos: {}, fx: [], sfx: false };
+    speed: 1, compromised: {}, view: { x: 0, y: 0, k: 1 }, query: '', geom: {}, pos: {}, fx: [], sfx: false, highlight: null, inspect: null };
   var sim = null;
   /* Defense / simulation state, kept separate so one never wipes the other.
      isSimulating: a breach animation is running. defendArmed: Defend Live was clicked before a breach, so the next Simulate Breach
@@ -1744,7 +1849,7 @@
      currently acting (armed run intercepting, or a reactive click containing). breachStartTime: timestamp of the first frame of the
      running breach (ms, rAF clock). defendClickedAt: effective breach milliseconds at which a reactive Defend Live click landed, or null. */
   var isSimulating = false, defendArmed = false, defendActive = false, breachStartTime = null, defendClickedAt = null;
-  api.defenseState = function () { return { isSimulating: isSimulating, defendArmed: defendArmed, defendActive: defendActive, breachStartTime: breachStartTime, defendClickedAt: defendClickedAt, reactionWindowSec: reactionWindowSec }; };
+  api.defenseState = function () { return { isSimulating: isSimulating, defendArmed: defendArmed, defendActive: defendActive, paused: !!(sim && sim.paused), breachStartTime: breachStartTime, defendClickedAt: defendClickedAt, reactionWindowSec: reactionWindowSec }; };
 
   function el(tag, attrs, parent) {
     var e = document.createElementNS(NS, tag);
@@ -1768,7 +1873,7 @@
     if (v) { $('error').textContent = 'Schema error: ' + v; return false; }
     $('error').textContent = '';
     stopSim(true);
-    state.graph = buildGraph(d); state.data = d; state.severed = {}; state.sel = null;
+    state.graph = buildGraph(d); state.data = d; state.severed = {}; state.sel = null; state.highlight = null;
     state.view = currentFit();
     var first = analyze(state.graph, {});
     state.primary = first.choke.top.length ? first.choke.top[0] : (first.choke.edges.length ? first.choke.edges[0].id : null);
@@ -1779,7 +1884,7 @@
   }
 
   function loadPreset(key) {
-    state.presetKey = key;
+    state.presetKey = key; state.inspect = null;
     $('json').value = JSON.stringify(PRESETS[key].data, null, 2);
     loadText();
   }
@@ -2054,7 +2159,7 @@
       var d = 'M' + p1.x + ',' + p1.y + ' C' + mx + ',' + p1.y + ' ' + mx + ',' + p2.y + ' ' + p2.x + ',' + p2.y;
       var sev = state.severed[e.id], hot = a.hot[e.id];
       var cls = 'edge ' + (sev ? 'severed' : hot ? 'haunted' : 'dim') + (state.sel && state.sel.type === 'edge' && state.sel.id === e.id ? ' sel' : '') +
-        (sp ? (spEdge[e.id] ? ' pathsel' : ' fade') : '');
+        (sp ? (spEdge[e.id] ? ' pathsel' : ' fade') : '') + (state.highlight && state.highlight.edges[e.id] ? ' adv' : '');
       var path = el('path', { d: d, 'class': cls }, vp);
       if (hot && !sev && !reducedMotion()) {
         var amb = el('circle', { r: 3, 'class': 'ambient' }, vp);
@@ -2079,7 +2184,7 @@
       var fade = (sp && !spNode[n.id]) || (state.query && !m);
       var cls = 'node' + (isVuln && !allSev ? ' vuln' : '') + (allSev ? ' safe' : '') + (n.crownJewel ? ' crown' : '') +
         (state.sel && state.sel.type === 'node' && state.sel.id === n.id ? ' sel' : '') + (state.compromised[n.id] ? ' compromised' : '') +
-        (m ? ' match' : '') + (fade ? ' fade' : '') + (n.decoy ? ' decoy' : '');
+        (m ? ' match' : '') + (fade ? ' fade' : '') + (n.decoy ? ' decoy' : '') + (state.highlight && state.highlight.nodes[n.id] ? ' adv' : '');
       var grp = el('g', { 'class': cls, transform: 'translate(' + p.x + ',' + p.y + ')' }, vp);
       el('rect', { x: -68, y: -22, width: 136, height: 44, rx: 8 }, grp);
       var t1 = el('text', { y: -3 }, grp); t1.textContent = (n.crownJewel ? '\u2605 ' : '') + n.label;
@@ -2089,7 +2194,7 @@
         el('rect', { x: -56, y: -7, width: 112, height: 13, rx: 3 }, bg);
         var bt = el('text', { y: 3 }, bg); bt.textContent = 'CRITICAL CHOKE POINT';
       }
-      grp.addEventListener('click', function () { if (isDefending() && defendClick('node', n.id)) return; select('node', n.id); });
+      grp.addEventListener('click', function () { state.inspect = n.id; if (isDefending() && defendClick('node', n.id)) { renderInspector(); return; } select('node', n.id); });
       grp.addEventListener('mouseenter', function (ev) { showTip(n.id, ev); });
       grp.addEventListener('mousemove', function (ev) { moveTip(ev); });
       grp.addEventListener('mouseleave', hideTip);
@@ -2154,11 +2259,12 @@
   }
 
   /* ---------- selection ---------- */
-  function select(type, id) { state.sel = { type: type, id: id }; renderPaths(); draw(); showSelection(); }
+  function select(type, id) { state.sel = { type: type, id: id }; state.highlight = null; if (type !== 'node') state.inspect = null; renderPaths(); draw(); showSelection(); }
 
   function selectPath(ids) {
     if (state.sel && state.sel.type === 'path' && pathKey(state.sel.ids) === pathKey(ids)) state.sel = null;
     else state.sel = { type: 'path', ids: ids };
+    state.highlight = null; state.inspect = null;
     renderPaths(); draw(); showSelection();
   }
 
@@ -2218,7 +2324,7 @@
       pd.className = 'detail';
       pd.textContent = 'Hops: ' + d.hopCount + '\nExploitability: ' + d.exploitability + '\nBlast radius: ' + d.blastRadius.crownJewel + ' (' + d.blastRadius.dataClass + '), ' + d.blastRadius.nodesCompromised + ' node(s) compromised';
     } else { pd.className = 'detail muted'; pd.textContent = 'Click an attack path to highlight it.'; }
-    if (!s) { $('detail').textContent = 'Nothing selected.'; renderFix(); btn.disabled = true; btn.textContent = 'Sever Attack Path'; return; }
+    if (!s) { $('detail').textContent = 'Nothing selected.'; renderFix(); renderInspector(); btn.disabled = true; btn.textContent = 'Sever Attack Path'; return; }
     var edges = selectedEdges().filter(function (e) { return a.vuln[e.id]; });
     if (s.type === 'path') {
       $('detail').textContent = ['Internet'].concat(sp.map(function (e) { return g.byId[e.to].label; })).join(' > ') + '\nTechniques: ' + sp.map(function (e) { return e.kind; }).join(', ') +
@@ -2231,6 +2337,7 @@
       $('detail').textContent = n.label + ' (' + (TYPE_LABEL[n.type] || n.type) + ')' + (n.crownJewel ? '\nCrown jewel' : '') + '\nExploitable edges: ' + edges.length;
     }
     renderFix();
+    renderInspector();
     btn.disabled = !edges.length;
     var allSev = edges.length && edges.every(function (x) { return state.severed[x.id]; });
     btn.textContent = allSev ? 'Restore Attack Path' : 'Sever Attack Path';
@@ -2250,6 +2357,7 @@
     });
     if (!allSev) playSfx('shield');
     refresh();
+    syncPaused();
   }
 
   function setAll(on) {
@@ -2261,7 +2369,7 @@
 
   function resetAll() {
     stopSim(true);
-    state.severed = {}; state.sel = null; state.query = ''; $('search').value = '';
+    state.severed = {}; state.sel = null; state.highlight = null; state.inspect = null; state.query = ''; $('search').value = '';
     state.view = currentFit();
     refresh();
   }
@@ -2394,6 +2502,10 @@
       d.textContent = reacting ? '\uD83D\uDEE1\uFE0F Containing...' : defendArmed ? '\u25A0 Stop Defense' : '\uD83D\uDEE1\uFE0F Defend Live';
       d.className = 'btn defend' + (defendArmed || reacting ? ' running' : '');
     }
+    var pb = $('sim-pause'), sb = $('sim-step'), paused = run && !!sim.paused;
+    if (pb) { pb.style.display = run ? '' : 'none'; pb.textContent = paused ? '\u25B6 Resume' : '\u23F8 Pause'; pb.setAttribute('aria-pressed', paused ? 'true' : 'false'); }
+    if (sb) { sb.style.display = run ? '' : 'none'; sb.disabled = !paused; }
+    ['isolate', 'revoke', 'blockStorage'].forEach(function (k) { var c = $('cm-' + k); if (c) c.disabled = !isDefending(); });
   }
 
   /* 1-click severing of red edges and nodes works whenever Defend Live is armed or a breach is running. The Sever buttons and the S key
@@ -2409,6 +2521,7 @@
   function stopSim(clear) {
     if (sim && sim.raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sim.raf);
     var had = !!sim;
+    if (sim) sim.paused = false;
     sim = null;
     isSimulating = false; defendActive = false; breachStartTime = null; defendClickedAt = null;
     if (clear) defendArmed = false;
@@ -2456,7 +2569,7 @@
     logLine('info', '[sim] breach simulation started (' + attackProfile(state.presetKey).label + '): ' + paths.length + ' path(s), speed ' + state.speed + 'x' + (defendArmed ? ', Defend Live armed: the attack will be intercepted' : ''));
     /* defendArmed is read, never cleared: it stays armed for the next run. */
     sim = { mode: 'breach', plan: plan, paths: paths, hops: hops, t: 0, last: null, raf: null, started: {}, done: {}, phase: -1, shield: false, crown: false,
-      armedRun: defendArmed, crownMs: crownMs, fullMs: REACTION_FULL_MS, defense: null, blocked: {}, reached: {}, rawMs: 0 };
+      armedRun: defendArmed, crownMs: crownMs, fullMs: REACTION_FULL_MS, defense: null, blocked: {}, reached: {}, rawMs: 0, paused: false };
     isSimulating = true; defendActive = defendArmed; defendClickedAt = null; breachStartTime = null;
     startLoop();
   }
@@ -2489,14 +2602,14 @@
       .filter(function (e) { return a.hot[e.id] && !state.severed[e.id]; });
     edges.forEach(function (e) { if (sevEdgeLive(e)) any = true; });
     if (any) { playSfx('shield'); logLine('info', '[defend] operator severed ' + (type === 'edge' ? 'edge ' + id : 'node ' + id + ' (' + edges.length + ' edge(s))'));
-      state.sel = null; refresh(); }
+      state.sel = null; refresh(); syncPaused(); }
     return any;
   }
 
   function defend() {
     if (sim && sim.mode === 'breach') {
       if (sim.armedRun) logLine('info', '[defend] Defend Live is already intercepting this breach');
-      else reactToBreach();
+      else { reactToBreach(); syncPaused(); }
       return;
     }
     if (defendArmed) { /* armed and idle (or a finished armed run): second click disarms */
@@ -2555,8 +2668,8 @@
   }
 
   function simStep(ts) {
-    if (!sim) return;
-    if (sim.last === null) { sim.last = ts; breachStartTime = ts; }
+    if (!sim || sim.paused) return;
+    if (sim.last === null) { sim.last = ts; if (breachStartTime === null) breachStartTime = ts; }
     var raw = Math.min(ts - sim.last, 100); // clamp so hidden tabs or stalls cannot skip hops
     sim.t += raw * state.speed; sim.last = ts;
     sim.rawMs = raw;
@@ -2692,7 +2805,130 @@
       sim = null; isSimulating = false; defendActive = false; setSimUi(); draw();
       return;
     }
-    sim.raf = requestAnimationFrame(simStep);
+    if (!sim.paused) sim.raf = requestAnimationFrame(simStep);
+  }
+
+  /* ---------- pause, resume and hop stepping ---------- */
+  /* While paused the effective breach time (sim.t) is frozen, so the 5 s reaction window does not elapse. A Defend Live click while
+     paused is stamped with the frozen time. */
+  function syncPaused() { if (sim && sim.mode === 'breach' && sim.paused) breachStep(); }
+
+  function togglePause() {
+    if (!sim || sim.mode !== 'breach') return;
+    if (sim.paused) {
+      sim.paused = false; sim.last = null;
+      logLine('info', '[sim] resumed at ' + (sim.t / 1000).toFixed(1) + 's effective breach time');
+      setSimUi();
+      sim.raf = requestAnimationFrame(simStep);
+    } else {
+      sim.paused = true;
+      if (sim.raf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(sim.raf);
+      sim.raf = null;
+      logLine('info', '[sim] paused at ' + (sim.t / 1000).toFixed(1) + 's effective breach time (reaction window frozen)');
+      setSimUi();
+    }
+  }
+
+  /* Next hop boundary: the earliest start of a hop that has not begun, else the earliest end of a hop in progress. */
+  function nextHopMs() {
+    var live = sim.hops.filter(function (h) { return !sim.blocked[h.pathIndex]; });
+    var starts = live.filter(function (h) { return !sim.started[h.key] && h.startMs > sim.t; }).map(function (h) { return h.startMs; });
+    if (!starts.length) starts = live.filter(function (h) { return !sim.done[h.key] && h.endMs > sim.t; }).map(function (h) { return h.endMs; });
+    return starts.length ? Math.min.apply(null, starts) : null;
+  }
+
+  function stepHop() {
+    if (!sim || sim.mode !== 'breach' || !sim.paused) return;
+    var t = nextHopMs();
+    if (t === null) { logLine('info', '[sim] no further hop to step to'); return; }
+    sim.t = t;
+    logLine('info', '[sim] stepped one hop to ' + (t / 1000).toFixed(1) + 's');
+    breachStep();
+  }
+
+  /* ---------- one-click blue team countermeasures ---------- */
+  function setCmStatus(text) { var e = $('cm-status'); if (e) e.textContent = text; }
+
+  function runCountermeasure(key) {
+    var cm = COUNTERMEASURES[key];
+    if (!cm || !state.graph || !isDefending()) return;
+    var focus = state.sel && state.sel.type === 'node' ? state.sel.id : null;
+    var edges = countermeasureEdges(state.graph, state.analysis, state.severed, key, focus), n = 0;
+    edges.forEach(function (e) { if (sevEdgeLive(e)) n++; });
+    if (!n) {
+      logLine('info', '[defend] ' + cm.label + ': nothing exploitable to ' + (key === 'revoke' ? 'revoke' : key === 'isolate' ? 'isolate' : 'block'));
+      setCmStatus(cm.label + ': no matching exploitable path.');
+      return;
+    }
+    playSfx('shield');
+    logLine('info', '[defend] ' + cm.label + ': ' + cm.text + ', severed ' + n + ' edge(s)' + (focus ? ' near ' + lbl(focus) : ''));
+    refresh();
+    setCmStatus(cm.label + ': severed ' + n + ' edge(s). ' + state.analysis.paths.length + ' open path(s), score ' + state.analysis.score + '.');
+    syncPaused();
+  }
+
+  /* ---------- node inspector with quick misconfiguration toggles ---------- */
+  function renderInspector() {
+    var box = $('node-inspector');
+    if (!box) return;
+    var g = state.graph, n = g && state.inspect && g.byId[state.inspect];
+    if (!n || n.id === 'internet') { box.style.display = 'none'; box.textContent = ''; return; }
+    var info = nodeInspector(g, n.id, state.severed);
+    box.textContent = '';
+    box.style.display = '';
+    var head = html('div', 'tip-head', null, box);
+    html('span', 'tip-icon', info.icon, head);
+    html('span', 'tip-title', info.title, head);
+    html('span', 'muted', info.type + ' / ' + info.zone, head);
+    html('div', 'muted', 'Blast radius: ' + info.downstream + ' downstream node' + (info.downstream === 1 ? '' : 's') + '. Exploit difficulty: ' + info.difficulty + '.', box);
+    var toggles = nodeToggles(n, state.data);
+    if (!toggles.length) html('div', 'muted', 'No quick toggles for this resource type.', box);
+    var grid = html('div', 'insp-toggles', null, box);
+    toggles.forEach(function (tg) {
+      var b = html('button', 'chaos-btn' + (tg.on ? ' secure' : ' on'), tg.label + ': ' + (tg.on ? 'ON' : 'OFF'), grid);
+      b.setAttribute('aria-pressed', tg.on ? 'true' : 'false');
+      b.setAttribute('data-toggle', tg.key);
+      b.addEventListener('click', function () { toggleNode(n.id, tg.key); });
+    });
+  }
+
+  function toggleNode(nodeId, key) {
+    var d;
+    try { d = JSON.parse($('json').value); } catch (err) { $('error').textContent = 'Fix the JSON first: ' + err.message; return; }
+    var node = arr(d.nodes).filter(function (x) { return x.id === nodeId; })[0];
+    var cur = node && nodeToggles(node, d).filter(function (t) { return t.key === key; })[0];
+    if (!cur) return;
+    var r = applyNodeToggle(d, nodeId, key, !cur.on);
+    if (!r.changed) return;
+    var wasRunning = isDefending();
+    var keepArmed = defendArmed, keepSevered = state.severed || {};
+    $('json').value = JSON.stringify(r.data, null, 2);
+    if (!loadText()) return;
+    /* Keep the defender's progress: re-arm Defend Live and carry over severed edges that still exist. */
+    defendArmed = keepArmed;
+    Object.keys(keepSevered).forEach(function (id) { if (keepSevered[id] && state.graph.edges.some(function (e) { return e.id === id; })) state.severed[id] = keepSevered[id]; });
+    setSimUi();
+    if (defendArmed) setBadge(BADGE_ARMED, 'good');
+    state.inspect = nodeId; state.sel = { type: 'node', id: nodeId };
+    refresh();
+    logLine(cur.on ? 'bad' : 'info', '[inspector] ' + cur.label + ' ' + (cur.on ? 'disabled' : 'enabled') + ' on ' + lbl(nodeId) + ', ' + state.analysis.paths.length + ' open path(s), score ' + state.analysis.score + (wasRunning ? ' (running breach stopped, Defend Live and severed edges kept)' : ''));
+  }
+
+  /* ---------- clickable threat advisories ---------- */
+  function runAdvisory(key) {
+    var adv = ADVISORIES[key];
+    if (!adv || !state.graph) return;
+    var t = advisoryTargets(state.graph, state.analysis, key), loaded = false;
+    if (!t.count && adv.preset && state.presetKey !== adv.preset) {
+      $('preset').value = adv.preset;
+      loadPreset(adv.preset); fitGraph(); loaded = true;
+      t = advisoryTargets(state.graph, state.analysis, key);
+    }
+    state.sel = null; state.inspect = null;
+    state.highlight = t.count ? { nodes: t.nodes, edges: t.edges } : null;
+    refresh();
+    logLine('info', '[advisory] ' + adv.title + ': ' + (loaded ? 'loaded scenario "' + PRESETS[adv.preset].title + '", ' : '') +
+      (t.count ? 'highlighted ' + t.count + ' exploitable edge(s) and ' + Object.keys(t.nodes).length + ' node(s)' : 'no exploitable exposure of this kind in the current topology'));
   }
 
   /* ---------- zoom, pan, search ---------- */
@@ -2786,7 +3022,8 @@
     var tag = ev.target && ev.target.tagName ? String(ev.target.tagName).toUpperCase() : '';
     if (ev.key === 'Escape' && state.query) { state.query = ''; $('search').value = ''; draw(); return; }
     if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return;
-    if (tag === 'BUTTON' && (ev.key === ' ' || ev.key === 'Spacebar')) return; /* let the focused button handle Space */
+    var isSpace = ev.key === ' ' || ev.key === 'Spacebar';
+    if (isSpace && (tag === 'BUTTON' || (ev.target && typeof ev.target.getAttribute === 'function' && ev.target.getAttribute('role') === 'button'))) return; /* let the focused button or role=button item (advisory) handle Space */
     if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     var k = ev.key;
     if (k === ' ' || k === 'Spacebar') { if (ev.preventDefault) ev.preventDefault(); simulate(); }
@@ -2847,6 +3084,14 @@
       c.className = 'console' + (collapsed ? '' : ' collapsed');
       $('console-toggle').textContent = collapsed ? 'Collapse' : 'Expand';
       $('console-toggle').setAttribute('aria-expanded', collapsed ? 'true' : 'false');
+    });
+    $('sim-pause').addEventListener('click', togglePause);
+    $('sim-step').addEventListener('click', stepHop);
+    ['isolate', 'revoke', 'blockStorage'].forEach(function (k) { $('cm-' + k).addEventListener('click', function () { runCountermeasure(k); }); });
+    Object.keys(ADVISORIES).forEach(function (k) {
+      var li = $('adv-' + k);
+      li.addEventListener('click', function () { runAdvisory(k); });
+      li.addEventListener('keydown', function (ev) { if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar') { if (ev.preventDefault) ev.preventDefault(); runAdvisory(k); } });
     });
     CHAOS_KEYS.forEach(function (k) { $('chaos-' + k).addEventListener('click', function () { toggleChaos(k); }); });
     $('detect-copy').addEventListener('click', function () {

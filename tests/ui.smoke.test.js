@@ -908,6 +908,200 @@ t('Blue Team card shows a tailored detection rule and D3FEND controls flip PENDI
   sel('s3rds');
 });
 
+/* ---------- deeper interactivity: inspector, pause and step, countermeasures, advisories ---------- */
+function findAll(root, fn, out) { out = out || []; if (fn(root)) out.push(root); (root.children || []).forEach(function (c) { findAll(c, fn, out); }); return out; }
+function nodeEl(label) { return findAll(ids.graph, function (e) { return /(^| )node( |$)/.test(e.className) && e.textContent.indexOf(label) >= 0 && e.listeners.click; })[0]; }
+function toggleBtn(k) { return findAll(ids['node-inspector'], function (e) { return e.attrs['data-toggle'] === k; })[0]; }
+function clearLog() { ids['console-clear'].click(); }
+function logText() { return ids['console-body'].textContent; }
+function count(re, text) { return (text.match(re) || []).length; }
+function pathsOpen() { return Number(/^(\d+)/.exec(ids.pathcount.textContent)[1]); }
+
+t('Node click opens the inspector, quick toggles rewrite the JSON and re-analyze immediately, and the hover tip still exists', function () {
+  clearLog();
+  sel('s3rds');
+  assert.strictEqual(ids['node-inspector'].style.display, 'none');
+  assert.ok(ids['node-tip'], 'hover tooltip coexists');
+  var before = pathsOpen();
+  nodeEl('acme-backups').fire('click');
+  assert.notStrictEqual(ids['node-inspector'].style.display, 'none');
+  assert.ok(/acme-backups/.test(ids['node-inspector'].textContent) && /Blast radius/.test(ids['node-inspector'].textContent));
+  assert.ok(/Block public access: OFF/.test(toggleBtn('blockPublic').textContent));
+  assert.ok(/acme-backups/.test(ids.detail.textContent), 'existing selection detail kept');
+  toggleBtn('blockPublic').click();
+  assert.strictEqual(JSON.parse(ids.json.value).nodes.filter(function (n) { return n.id === 'backups'; })[0].publicRead, false);
+  assert.ok(pathsOpen() < before, before + ' -> ' + pathsOpen());
+  assert.ok(/Block public access: ON/.test(toggleBtn('blockPublic').textContent), 'inspector re-rendered');
+  assert.ok(/\[inspector\] Block public access enabled on acme-backups/.test(logText()));
+  toggleBtn('blockPublic').click();
+  assert.strictEqual(pathsOpen(), before);
+  assert.strictEqual(ids.score.textContent, '82');
+  nodeEl('web-server').fire('click');
+  assert.ok(toggleBtn('imdsv2') && toggleBtn('closeIngress'), 'EC2 toggles');
+  var b = pathsOpen();
+  toggleBtn('closeIngress').click();
+  assert.ok(pathsOpen() < b);
+  key('r');
+});
+
+t('Pause freezes the breach clock and reaction window, Step Hop advances one hop, Resume continues', function () {
+  clearLog();
+  sel('s3rds');
+  assert.strictEqual(ids['sim-pause'].style.display, 'none');
+  ids.simulate.click(); step(6);
+  assert.strictEqual(ids['sim-pause'].style.display, '');
+  assert.strictEqual(ids['sim-step'].disabled, true, 'step only while paused');
+  ids['sim-pause'].click();
+  assert.strictEqual(api.defenseState().paused, true);
+  assert.strictEqual(ids['sim-step'].disabled, false);
+  assert.ok(/Resume/.test(ids['sim-pause'].textContent));
+  assert.strictEqual(rafQ.length, 0, 'loop stopped');
+  var timer = ids['hud-timer'].textContent, rec = recs();
+  step(40);
+  assert.strictEqual(ids['hud-timer'].textContent, timer, 'timer frozen');
+  assert.strictEqual(recs(), rec, 'records frozen');
+  var started = count(/hop \d+ \(simulated\)/g, logText()), steps = count(/stepped one hop/g, logText());
+  ids['sim-step'].click();
+  assert.ok(count(/stepped one hop/g, logText()) === steps + 1);
+  assert.ok(count(/hop \d+ \(simulated\)/g, logText()) > started, 'next hop began');
+  assert.strictEqual(rafQ.length, 0, 'still paused after a step');
+  assert.strictEqual(api.defenseState().paused, true);
+  var seen = count(/hop \d+ \(simulated\)/g, logText());
+  ids['sim-step'].click();
+  assert.ok(count(/hop \d+ \(simulated\)/g, logText()) >= seen, 'stepping never skips backwards');
+  ids['sim-pause'].click();
+  assert.strictEqual(api.defenseState().paused, false);
+  assert.strictEqual(rafQ.length, 1, 'resumed');
+  runSim();
+  assert.ok(/BREACHED|COMPROMISED|Breach/i.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
+  assert.strictEqual(ids['sim-pause'].style.display, 'none');
+  key('r');
+});
+
+t('Defend Live clicked while paused uses the frozen breach time, so a long pause does not make it late', function () {
+  clearLog();
+  sel('s3rds');
+  ids.simulate.click(); step(6);
+  ids['sim-pause'].click();
+  step(60); /* 15 s of wall time while paused */
+  ids['defend-live-btn'].click();
+  var pausedAt = /paused at ([\d.]+)s/.exec(logText())[1];
+  assert.ok(logText().indexOf('Defend Live clicked ' + pausedAt + 's into the breach (1x)') >= 0, 'clicked at the frozen time ' + pausedAt);
+  assert.ok(!/after the attack reached its full impact/.test(logText().split('paused at').pop()));
+  ids['sim-pause'].click();
+  runSim();
+  assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
+  assert.ok(recs() < FULL_S3);
+  key('r');
+});
+
+t('Stop Simulation while paused clears the paused state and hides the controls', function () {
+  clearLog();
+  sel('s3rds');
+  ids.simulate.click(); step(3); ids['sim-pause'].click();
+  ids.simulate.click();
+  assert.strictEqual(api.defenseState().paused, false);
+  assert.strictEqual(ids['sim-pause'].style.display, 'none');
+  key('r');
+});
+
+t('Severing while paused works and is applied when the breach is stepped', function () {
+  clearLog();
+  sel('s3rds');
+  ids.simulate.click(); step(3); ids['sim-pause'].click();
+  ids.severall.click();
+  ids['sim-step'].click();
+  assert.ok(/stopped|severed/.test(logText()));
+  key('r');
+});
+
+t('Countermeasures are disabled until Defend Live is armed or a breach runs, then sever matching paths, log and update containment', function () {
+  clearLog();
+  sel('s3rds');
+  ['isolate', 'revoke', 'blockStorage'].forEach(function (k) { assert.strictEqual(ids['cm-' + k].disabled, true, k); });
+  ids['defend-live-btn'].click();
+  ['isolate', 'revoke', 'blockStorage'].forEach(function (k) { assert.strictEqual(ids['cm-' + k].disabled, false, k); });
+  var before = pathsOpen(), score = Number(ids.score.textContent);
+  ids['cm-blockStorage'].click();
+  assert.ok(pathsOpen() < before && Number(ids.score.textContent) < score);
+  assert.ok(/\[defend\] Block Public Storage: blocked public storage, severed \d+ edge/.test(logText()));
+  assert.ok(/Block Public Storage: severed \d+ edge\(s\)/.test(ids['cm-status'].textContent));
+  var open1 = pathsOpen();
+  ids['cm-blockStorage'].click();
+  assert.strictEqual(pathsOpen(), open1);
+  assert.ok(/Block Public Storage: nothing exploitable/.test(logText()));
+  ids['cm-revoke'].click(); ids['cm-isolate'].click();
+  assert.ok(/Revoke Role Access: /.test(logText()) && /Isolate Node\/SG: /.test(logText()));
+  key('r');
+  ['isolate', 'revoke', 'blockStorage'].forEach(function (k) { assert.strictEqual(ids['cm-' + k].disabled, true, k + ' after reset'); });
+});
+
+t('Countermeasure during a running breach stops the attack and counts as containment', function () {
+  clearLog();
+  sel('s3rds');
+  ids.simulate.click(); step(3);
+  assert.strictEqual(ids['cm-isolate'].disabled, false);
+  ids['cm-revoke'].click(); ids['cm-blockStorage'].click(); ids['cm-isolate'].click();
+  runSim();
+  assert.ok(!/BREACHED/.test(ids['hud-banner'].textContent) || recs() <= FULL_S3);
+  assert.ok(/attack path \d+ stopped|nothing exploitable/.test(logText()));
+  key('r');
+});
+
+t('Clickable advisories highlight matching nodes and edges, load a relevant scenario when nothing matches, and work from the keyboard', function () {
+  clearLog();
+  sel('s3rds');
+  var li = ids['adv-storage'];
+  Object.keys(api.ADVISORIES).forEach(function (k) { assert.ok(new RegExp('<li id="adv-' + k + '"[^>]*role="button"[^>]*tabindex="0"').test(html), k); });
+  li.click();
+  assert.ok(findAll(ids.graph, function (e) { return /(^| )adv( |$)/.test(e.className) && /(^| )node( |$)/.test(e.className); }).length >= 1, 'node highlighted');
+  assert.ok(findAll(ids.graph, function (e) { return /(^| )edge( |$)/.test(e.className) && /(^| )adv( |$)/.test(e.className); }).length >= 1, 'edge highlighted');
+  assert.ok(/\[advisory\] Block public storage: highlighted \d+ exploitable edge/.test(logText()));
+  nodeEl('acme-backups').fire('click');
+  assert.strictEqual(findAll(ids.graph, function (e) { return /(^| )adv( |$)/.test(e.className); }).length, 0, 'highlight cleared on next selection');
+  sel('hardened');
+  var kd = { key: 'Enter' }; ids['adv-passrole'].fire('keydown', kd);
+  assert.strictEqual(ids.preset.value, 'passrole');
+  assert.strictEqual(ids.score.textContent, '86');
+  assert.ok(/loaded scenario/.test(logText()));
+  ids['adv-imds'].fire('keydown', { key: ' ' });
+  assert.ok(/\[advisory\] Enforce IMDSv2/.test(logText()));
+  sel('s3rds');
+});
+
+t('Reaction scaling still holds: early click is low, late click near full, at 1x and 2x, and armed Simulate stays blocked', function () {
+  clearLog();
+  sel('s3rds');
+  var early = reactAt(2), late = reactAt(46); /* frames advance 100 ms each (clamped) */
+  assert.ok(early < 0.2 * FULL_S3, 'early ' + early);
+  assert.ok(late > 0.9 * FULL_S3, 'late ' + late);
+  ids.speed.click();
+  var early2 = reactAt(1), late2 = reactAt(23);
+  assert.ok(early2 < 0.2 * FULL_S3 && late2 > 0.9 * FULL_S3, early2 + ' ' + late2);
+  ids.speed.click();
+  ids['defend-live-btn'].click(); ids.simulate.click(); runSim();
+  assert.strictEqual(recs(), 0);
+  assert.strictEqual(api.defenseState().defendArmed, true);
+  key('r');
+});
+
+t('Space on a focused advisory does not start a breach', function () {
+  key('r');
+  key(' ', { tagName: 'LI', getAttribute: function (a) { return a === 'role' ? 'button' : null; } });
+  assert.strictEqual(api.defenseState().isSimulating, false);
+});
+
+t('Inspector toggle keeps Defend Live armed and severed edges', function () {
+  key('r');
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  assert.strictEqual(api.defenseState().defendArmed, true);
+  nodeEl('acme-backups').fire('click');
+  toggleBtn('blockPublic').click();
+  assert.strictEqual(api.defenseState().defendArmed, true, 'still armed');
+  key('r');
+});
+
 var asyncDone = (async function () {
   var made = 0, resumed = 0, osc = 0, order = [];
   function Ctx() {
@@ -933,5 +1127,6 @@ var asyncDone = (async function () {
   delete global.window;
   pass++; console.log('ok   SFX toggle creates and resumes AudioContext in the click and plays a sonar chime');
 })();
+
 
 asyncDone.then(function () { console.log('all ' + pass + ' ui smoke tests passed'); }, function (e) { console.error(e); process.exit(1); });
