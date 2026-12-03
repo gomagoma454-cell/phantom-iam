@@ -240,3 +240,6 @@ kbd{background:#150f2a;border:1px solid var(--line);border-radius:4px;padding:0 
 .hud-badge{display:inline-block;margin-bottom:5px;padding:3px 10px;border-radius:999px;font-weight:800;font-size:11px;letter-spacing:.03em;border:1px solid rgba(56,189,248,.7);color:#7dd3fc;background:rgba(56,189,248,.12)}
 .hud-badge.good{border-color:#2bff9e;color:#2bff9e;background:rgba(43,255,158,.12);box-shadow:0 0 12px rgba(43,255,158,.45)}
 .hud-badge.armed{border-color:#ffb020;color:#ffb020;background:rgba(255,176,32,.1)}
+
+.hud-timer{margin-top:3px;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;color:#ffb020;text-shadow:0 0 10px rgba(255,176,32,.6)}
+.hud-timer.good{color:#2bff9e;text-shadow:0 0 10px #2bff9e}

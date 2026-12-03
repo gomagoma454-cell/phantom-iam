@@ -305,6 +305,7 @@ No build is needed. For local use, open `index.html` directly or run `python3 -m
 ## Control reference
 
 - **Defend Live** (`#defend-live-btn`, key `D`): with no breach running it restores severed edges, auto-fits the graph and arms Proactive Defense (click any red edge or node to sever it, badge shows when all paths are blocked; click again to disarm). During a running Simulate Breach it opens the Reactive Defense Window instead (length scaled by 1x/2x) with live escalating records and cost, ending in `BREACH CONTAINED! Crown Jewels Saved in X.Xs` or `CROWN JEWEL COMPROMISED!`.
+- **Active Race**: pressing Simulate Breach while Proactive Defense is armed (and any path is still open) starts the breach with the Reactive Defense Window already open, so clicking red edges or nodes severs them live. A countdown (`#hud-timer`) shows the time left, the window is measured in 1x time so toggling 1x/2x mid-window shortens or lengthens the remaining time, and Records Exposed and Estimated Breach Cost climb until you contain the breach or the timer runs out. Severing every path beforehand still shows the attack blocked.
 - **SFX** (`#sfx`): lazily creates the AudioContext on click, plays cues on hops, compromises, severing and Defend Live outcomes.
 - **Fit Graph** (`#fit`) also runs on load and on every scenario change.
 - **Hardened fix tabs** default to the primary choke point remediation; the copy button label follows the tab and falls back to `execCommand` where `navigator.clipboard` is unavailable.

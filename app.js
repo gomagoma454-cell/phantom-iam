@@ -2331,9 +2331,10 @@
     $('hud-records').textContent = 'Records Exposed: ' + fmtInt(d.records);
     $('hud-cost').textContent = 'Estimated Breach Cost: $' + d.costM.toFixed(2) + 'M';
   }
+  function hudTimer(text, good) { var t = $('hud-timer'); if (!t) return; t.textContent = text ? '\u23F1 ' + text : ''; t.className = 'hud-timer' + (good ? ' good' : ''); t.style.display = text ? '' : 'none'; }
   function hudBar(frac) { $('hud-bar').style.width = Math.max(0, Math.min(100, frac * 100)) + '%'; }
   function hudBanner(text, cls) { var b = $('hud-banner'); b.textContent = text; b.className = 'hud-banner' + (cls ? ' ' + cls : ''); }
-  function hudReset() { hudPhase(''); hudDamage(damageAt(null, 0)); hudBar(0); hudBanner('', ''); setBadge('', ''); }
+  function hudReset() { hudPhase(''); hudDamage(damageAt(null, 0)); hudBar(0); hudBanner('', ''); setBadge('', ''); hudTimer('', false); }
   function currentBreach() { var p = PRESETS[state.presetKey]; return p && p.breach ? p.breach : null; }
 
   function pillFor(kind) { return kind === 'passrole' || kind === 'attach-policy' || kind === 'assume-role' || kind === 'assume' || kind === 'irsa' ? ['\uD83D\uDD13 IAM Escalated', 'iam'] : ['\uD83D\uDD11 Token Stolen', 'token']; }
@@ -2436,6 +2437,8 @@
     sim = { mode: 'breach', plan: plan, paths: paths, hops: hops, t: 0, last: null, raf: null, started: {}, done: {}, phase: -1, shield: false, crown: false,
       armed: !!armed, share: share, defense: null, blocked: {}, reached: {}, rawMs: 0 };
     startLoop();
+    /* Armed defenses with paths still open: the breach runs as a live race with the countdown already open. */
+    if (armed && share > 0) openDefenseWindow();
   }
 
   /* Simulate Breach after Proactive Defense severed every path: the attack is blocked before it starts. */
@@ -2494,10 +2497,12 @@
   /* Defend Live during an active breach: open a limited response window instead of restarting the attack. */
   function openDefenseWindow() {
     if (sim.defense) { logLine('info', '[defend] defense window already ' + (sim.defense.result ? 'closed' : 'open')); return; }
+    /* The window is measured in 1x milliseconds and advances at the current speed, so toggling 1x/2x mid-window resizes it. */
     var win = defendWindowMs(state.speed);
-    sim.defense = { real: 0, windowMs: win, result: null };
+    sim.defense = { real: 0, wall: 0, windowMs: DEFEND_WINDOW_BASE_MS, result: null };
     $('hud').className = 'hud defend';
     hudPhase(BANNER_DEFEND);
+    hudTimer((win / 1000).toFixed(1) + 's', false);
     setSimUi(true, 'breach', true);
     logLine('info', '[defend] defense window open for ' + (win / 1000).toFixed(1) + 's (' + state.speed + 'x). Records and cost climb until you sever the choke points.');
   }
@@ -2541,7 +2546,7 @@
     }
     var def = sim.defense;
     if (def && !def.result) {
-      def.real += sim.rawMs;
+      def.real += sim.rawMs * state.speed; def.wall += sim.rawMs;
       sim.paths.forEach(function (p, pi) {
         if (sim.blocked[pi]) return;
         var cut = null;
@@ -2583,10 +2588,13 @@
       if (out.status === 'running') {
         hudDamage(dmg);
         hudBar(1 - def.real / def.windowMs);
-        hudPhase(BANNER_DEFEND + ' (' + Math.max(0, (def.windowMs - def.real) / 1000).toFixed(1) + 's left)');
+        var left = Math.max(0, (def.windowMs - def.real) / state.speed / 1000).toFixed(1);
+        hudPhase(BANNER_DEFEND + ' (' + left + 's left)');
+        hudTimer(left + 's', false);
       } else if (out.status === 'contained') {
         def.result = out;
-        var secs = out.responseMs / 1000;
+        var secs = def.wall / 1000;
+        hudTimer('Contained', true);
         hudDamage(dmg); hudBar(0);
         hudBanner(out.banner + ' in ' + secs.toFixed(1) + 's', 'good');
         hudPhase('Response time: ' + secs.toFixed(1) + 's. Damage locked in at ' + fmtInt(dmg.records) + ' records');
@@ -2596,9 +2604,9 @@
         return;
       } else {
         def.result = out;
-        hudDamage(activeFull()); hudBar(0);
+        hudDamage(activeFull()); hudBar(0); hudTimer(out.reason === 'expired' ? 'Time up' : 'Breached', false);
         hudBanner(out.banner, 'bad');
-        hudPhase(out.reason === 'expired' ? 'Defense window expired after ' + (def.windowMs / 1000).toFixed(1) + 's' : 'Crown jewel reached after ' + (def.real / 1000).toFixed(1) + 's');
+        hudPhase(out.reason === 'expired' ? 'Defense window expired after ' + (def.wall / 1000).toFixed(1) + 's' : 'Crown jewel reached after ' + (def.wall / 1000).toFixed(1) + 's');
         logLine('bad', '[defend] ' + out.banner + (out.reason === 'expired' ? ' (defense window expired)' : ''));
         playSfx('lose');
       }
