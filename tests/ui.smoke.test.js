@@ -76,7 +76,7 @@ function bodyLines() { return ids['console-body'].children.length; }
 
 t('all required control ids exist in index.html', function () {
   ['preset', 'json', 'error', 'analyze', 'format-btn', 'format-badge', 'reset', 'graph', 'score', 'gauge-arc', 'verdict', 'pathcount', 'paths', 'detail', 'sever', 'severall', 'restore', 'fix', 'copy',
-    'simulate', 'defend-live-btn', 'sfx', 'hud', 'hud-phase', 'hud-records', 'hud-cost', 'hud-bar', 'hud-banner', 'hud-badge', 'speed', 'zin', 'zout', 'zreset', 'search', 'exp-md', 'exp-json', 'delta', 'compliance', 'console', 'console-toggle', 'console-body', 'tab-json', 'tab-terraform', 'tab-cli', 'pathdetail', 'chokelist']
+    'simulate', 'defend-live-btn', 'sfx', 'hud', 'hud-phase', 'hud-timer', 'hud-records', 'hud-cost', 'hud-bar', 'hud-banner', 'hud-badge', 'speed', 'zin', 'zout', 'zreset', 'search', 'exp-md', 'exp-json', 'delta', 'compliance', 'console', 'console-toggle', 'console-body', 'tab-json', 'tab-terraform', 'tab-cli', 'pathdetail', 'chokelist']
     .forEach(function (i) { assert.ok(htmlIds.indexOf(i) >= 0, 'missing #' + i); });
   assert.ok(/role="tablist"/.test(html));
 });
@@ -572,6 +572,76 @@ t('Reactive Defense Window: length scales with the 1x/2x speed control', functio
   key('r');
   ids.speed.click();
   assert.strictEqual(ids.speed.textContent, '1x');
+});
+
+function hotEdge() { return ids.graph.children[0].children.filter(function (c) { return /haunted/.test(c.className); })[0]; }
+
+t('Active Race: Defend Live then Simulate Breach opens a visible countdown, numbers climb, one edge click per path contains and freezes them', function () {
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  ids.simulate.click();
+  assert.ok(/running/.test(ids.simulate.className) && /Defense Window/.test(ids['defend-live-btn'].textContent));
+  assert.ok(/^\u23F1 \d+\.\ds$/.test(ids['hud-timer'].textContent), ids['hud-timer'].textContent);
+  assert.notStrictEqual(ids['hud-timer'].style.display, 'none');
+  step(6);
+  var t1 = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]), r1 = digits(ids['hud-records']), c1 = costOf(ids['hud-cost']);
+  step(2);
+  var t2 = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]);
+  assert.ok(t2 < t1, 'countdown decreases');
+  assert.ok(digits(ids['hud-records']) > r1 && costOf(ids['hud-cost']) > c1, 'records and cost escalate');
+  /* a real click on the graph: pointer down/up without movement must not swallow it */
+  ids.graph.fire('pointerdown', { pointerId: 1, clientX: 10, clientY: 10 });
+  ids.graph.fire('pointerup', { pointerId: 1, clientX: 10, clientY: 10 });
+  var guard = 0;
+  while (/running/.test(ids.simulate.className) && hotEdge() && guard++ < 10) { hotEdge().fire('click'); step(1); }
+  assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent), ids['hud-banner'].textContent);
+  assert.ok(/Contained/.test(ids['hud-timer'].textContent));
+  var locked = [digits(ids['hud-records']), costOf(ids['hud-cost'])];
+  assert.ok(locked[0] > 0 && locked[0] < 296000);
+  step(30);
+  assert.deepStrictEqual([digits(ids['hud-records']), costOf(ids['hud-cost'])], locked);
+  assert.ok(!/running/.test(ids.simulate.className));
+  key('r');
+});
+
+t('Active Race: doing nothing runs the timer out and shows a breach', function () {
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  ids.simulate.click();
+  step(100);
+  assert.ok(/CROWN JEWEL COMPROMISED|Time up|Breached/.test(ids['hud-banner'].textContent + ids['hud-timer'].textContent));
+  assert.ok(/Time up|Breached/.test(ids['hud-timer'].textContent), ids['hud-timer'].textContent);
+  runSim();
+  assert.ok(/Records Exposed: 296,000/.test(ids['hud-records'].textContent));
+  key('r');
+});
+
+t('Active Race: toggling 2x mid-window shortens the remaining countdown', function () {
+  sel('s3rds');
+  ids.simulate.click(); step(4);
+  ids['defend-live-btn'].click();
+  step(2);
+  var a = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]);
+  ids.speed.click();
+  step(2);
+  var b = parseFloat(/(\d+\.\d)s/.exec(ids['hud-timer'].textContent)[1]);
+  assert.ok(a - b > 1.0, 'timer drains faster at 2x: ' + a + ' -> ' + b);
+  key('r');
+  ids.speed.click();
+  assert.strictEqual(ids.speed.textContent, '1x');
+});
+
+t('Pre-Breach Defense: armed run still respects edges severed before the breach', function () {
+  sel('s3rds');
+  ids['defend-live-btn'].click();
+  var n = 0;
+  while (hotEdge() && n++ < 20) hotEdge().fire('click');
+  assert.strictEqual(ids.score.textContent, '0');
+  ids.simulate.click();
+  assert.strictEqual(rafQ.length, 0);
+  assert.ok(/BREACH CONTAINED/.test(ids['hud-banner'].textContent));
+  assert.strictEqual(ids['hud-records'].textContent, 'Records Exposed: 0');
+  key('r');
 });
 
 t('SFX toggle is off by default and silent without Web Audio', function () {
