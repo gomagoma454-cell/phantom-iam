@@ -16,6 +16,8 @@
     </div>
     <button id="simulate" class="btn attack" title="Space">&#9654; Simulate Breach</button>
     <button id="defend-live-btn" class="btn defend" title="D">&#128737;&#65039; Defend Live</button>
+    <button id="sim-pause" class="btn" aria-pressed="false" style="display:none" title="Pause or resume the running breach">&#9208; Pause</button>
+    <button id="sim-step" class="btn" style="display:none" disabled title="While paused, advance to the next hop">&#9197; Step Hop</button>
     <button id="speed" class="btn" aria-label="Simulation speed" title="Toggle simulation speed">1x</button>
     <button id="sfx" class="btn sfx" aria-pressed="false" title="Toggle cyber sound effects">&#128263; SFX Off</button>
     <span class="btngroup" role="group" aria-label="Zoom">
@@ -60,13 +62,13 @@
     </div>
     <aside id="news-card" class="card feed-card" aria-label="Cloud Security News and Threat Advisories">
       <h2>&#128240; Cloud Security News &amp; Threat Advisories</h2>
-      <p class="feed-note">Curated, illustrative best-practice items. Static content, not a live feed.</p>
+      <p class="feed-note">Curated, illustrative best-practice items. Static content, not a live feed. Click an item to highlight matching nodes on the graph or load a relevant scenario.</p>
       <ul class="feed-list">
-        <li><b>Enforce IMDSv2.</b> Require session tokens on EC2 metadata so SSRF cannot lift role credentials.</li>
-        <li><b>Block public storage.</b> Turn on account-wide S3 Block Public Access and alert on policy changes.</li>
-        <li><b>Short-lived CI/CD secrets.</b> Prefer OIDC federation over long-lived keys stored in pipelines.</li>
-        <li><b>Review PassRole and wildcard admin.</b> Scope <code>iam:PassRole</code> and remove <code>*:*</code> grants.</li>
-        <li><b>Keep snapshots private.</b> Never share RDS or EBS snapshots publicly; watch snapshot-attribute changes.</li>
+        <li id="adv-imds" class="adv-item" role="button" tabindex="0" data-adv="imds"><b>Enforce IMDSv2.</b> Require session tokens on EC2 metadata so SSRF cannot lift role credentials.</li>
+        <li id="adv-storage" class="adv-item" role="button" tabindex="0" data-adv="storage"><b>Block public storage.</b> Turn on account-wide S3 Block Public Access and alert on policy changes.</li>
+        <li id="adv-cicd" class="adv-item" role="button" tabindex="0" data-adv="cicd"><b>Short-lived CI/CD secrets.</b> Prefer OIDC federation over long-lived keys stored in pipelines.</li>
+        <li id="adv-passrole" class="adv-item" role="button" tabindex="0" data-adv="passrole"><b>Review PassRole and wildcard admin.</b> Scope <code>iam:PassRole</code> and remove <code>*:*</code> grants.</li>
+        <li id="adv-snapshot" class="adv-item" role="button" tabindex="0" data-adv="snapshot"><b>Keep snapshots private.</b> Never share RDS or EBS snapshots publicly; watch snapshot-attribute changes.</li>
       </ul>
     </aside>
   </section>
@@ -136,10 +138,20 @@
     <div id="pathdetail" class="detail muted">Click an attack path to highlight it.</div>
     <h3>Selection</h3>
     <div id="detail" class="detail muted">Nothing selected.</div>
+    <div id="node-inspector" class="card inspector" style="display:none" aria-label="Node inspector"></div>
     <div class="row">
       <button id="sever" class="btn danger" disabled>Sever Attack Path</button>
       <button id="severall" class="btn">Sever all</button>
       <button id="restore" class="btn">Restore all</button>
+    </div>
+    <div id="countermeasures" class="countermeasures">
+      <h3>Quick countermeasures</h3>
+      <div class="row">
+        <button id="cm-isolate" class="btn" disabled title="Sever open network paths (selected node first)">Isolate Node/SG</button>
+        <button id="cm-revoke" class="btn" disabled title="Sever role assumption and escalation paths">Revoke Role Access</button>
+        <button id="cm-blockStorage" class="btn" disabled title="Sever public storage and leaked credential paths">Block Public Storage</button>
+      </div>
+      <div id="cm-status" class="hint" role="status" aria-live="polite">Arm Defend Live or start a breach to enable one-click countermeasures.</div>
     </div>
     <h3>Hardened fix</h3>
     <div class="tabs" role="tablist" aria-label="Remediation format">
